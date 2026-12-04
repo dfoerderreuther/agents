@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Start auth (3001), backend (8710) and web (5173) in the background.
+# Start auth, backend and web in the background (ports from .env, see env.sh).
 # Logs: .run/dev.log   Stop with ./stop.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 RUN=.run
 PIDFILE=$RUN/agents.pid
 LOG=$RUN/dev.log
-URL=http://localhost:5173
+source ./env.sh
+URL=$PUBLIC_URL
 mkdir -p "$RUN"
 
 if [[ -f $PIDFILE ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
@@ -14,9 +15,9 @@ if [[ -f $PIDFILE ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
   exit 0
 fi
 
-busy=$(lsof -nP -iTCP:5173 -iTCP:3001 -iTCP:8710 -sTCP:LISTEN -t 2>/dev/null || true)
+busy=$(lsof -nP $PORTS_LSOF -sTCP:LISTEN -t 2>/dev/null || true)
 if [[ -n $busy ]]; then
-  echo "Port 5173, 3001 or 8710 is already in use (pid $(echo $busy | tr '\n' ' ')). Run ./stop.sh first." >&2
+  echo "Port $WEB_PORT, $AUTH_PORT or $AGENTS_API_PORT is already in use (pid $(echo $busy | tr '\n' ' ')). Run ./stop.sh first." >&2
   exit 1
 fi
 
@@ -33,18 +34,18 @@ for _ in $(seq 1 60); do
     echo; echo "Failed to start. Last log lines:" >&2; tail -n 30 "$LOG" >&2
     rm -f "$PIDFILE"; exit 1
   fi
-  if curl -fsS -o /dev/null http://127.0.0.1:5173 2>/dev/null \
-     && lsof -nP -iTCP:8710 -sTCP:LISTEN -t >/dev/null 2>&1 \
-     && lsof -nP -iTCP:3001 -sTCP:LISTEN -t >/dev/null 2>&1; then
+  if curl -fsS -o /dev/null http://127.0.0.1:$WEB_PORT 2>/dev/null \
+     && lsof -nP -iTCP:$AGENTS_API_PORT -sTCP:LISTEN -t >/dev/null 2>&1 \
+     && lsof -nP -iTCP:$AUTH_PORT -sTCP:LISTEN -t >/dev/null 2>&1; then
     echo; echo "Running: $URL  (logs: $LOG)"; exit 0
   fi
   printf "."; sleep 1
 done
 echo
 missing=()
-lsof -nP -iTCP:3001 -sTCP:LISTEN -t >/dev/null 2>&1 || missing+=("auth :3001")
-lsof -nP -iTCP:8710 -sTCP:LISTEN -t >/dev/null 2>&1 || missing+=("backend :8710")
-curl -fsS -o /dev/null http://127.0.0.1:5173 2>/dev/null || missing+=("web :5173")
+lsof -nP -iTCP:$AUTH_PORT -sTCP:LISTEN -t >/dev/null 2>&1 || missing+=("auth :$AUTH_PORT")
+lsof -nP -iTCP:$AGENTS_API_PORT -sTCP:LISTEN -t >/dev/null 2>&1 || missing+=("backend :$AGENTS_API_PORT")
+curl -fsS -o /dev/null http://127.0.0.1:$WEB_PORT 2>/dev/null || missing+=("web :$WEB_PORT")
 echo "Not up after 60s: ${missing[*]}. Last log lines:" >&2
 tail -n 30 "$LOG" >&2
 ./stop.sh >/dev/null

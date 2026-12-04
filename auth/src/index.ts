@@ -30,8 +30,10 @@ if (!process.env.BETTER_AUTH_SECRET) {
   console.log("[auth] generated BETTER_AUTH_SECRET into .env");
 }
 
-const PUBLIC_URL = process.env.PUBLIC_URL || "http://localhost:5173";
-const PORT = Number(process.env.AUTH_PORT || 3001);
+const PUBLIC_URL =
+  process.env.PUBLIC_URL ||
+  `http://${process.env.PUBLIC_HOST || "localhost"}:${process.env.WEB_PORT || 8700}`;
+const PORT = Number(process.env.AUTH_PORT || 8711);
 
 const db = new Database(resolve(root, "auth/auth.db"));
 db.pragma("journal_mode = WAL");

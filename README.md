@@ -14,7 +14,7 @@ projects.
 - **Notifications** via ntfy when an agent needs input, and a reminder when the Claude login is gone.
 
 ```
-browser ──► Vite :5173 ──┬─ /api/auth/* ─► auth service :3001   (Node · Hono · better-auth · SQLite)
+browser ──► Vite :8700 ──┬─ /api/auth/* ─► auth service :8711   (Node · Hono · better-auth · SQLite)
                          ├─ /api/*      ─► backend :8710        (FastAPI · SQLite · APScheduler)
                          └─ /ws/*       ─► backend :8710        (PTY ⇄ WebSocket ⇄ xterm.js)
 
@@ -33,8 +33,9 @@ npm run dev                    # starts all three services
 ./start.sh / ./stop.sh         # same, in the background (logs in .run/dev.log)
 ```
 
-Open **http://localhost:5173** (use `localhost`, not `127.0.0.1`: the websocket origin check
-compares against `PUBLIC_URL`). Sign in as **admin / admin**; you are asked to choose a new
+Open **http://localhost:8700** (use `localhost`, not `127.0.0.1`: the websocket origin check
+compares against `PUBLIC_URL`). To serve under a machine name instead, set `PUBLIC_HOST` in `.env`
+(e.g. `PUBLIC_HOST=myhost`, then open `http://myhost:8700`). Sign in as **admin / admin**; you are asked to choose a new
 password right away. There is no public sign-up: admins add accounts under the avatar menu →
 **Users** (username, display name, temporary password, role). Admins can also change roles, set a
 temporary password, block and delete users. Users with a temporary password must change it at their
@@ -47,11 +48,15 @@ Configuration lives in `.env` (see `.env.example`). `BETTER_AUTH_SECRET` is gene
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PUBLIC_URL` | `http://localhost:5173` | Origin the browser uses (trusted origin, websocket origin check) |
+| `PUBLIC_HOST` | `localhost` | Host name the browser uses; anything else makes Vite listen on all interfaces and allow that host |
+| `WEB_PORT` | `8700` | Web (Vite) port, the one you open |
+| `AUTH_PORT` | `8711` | Auth service port |
+| `PUBLIC_URL` | `http://$PUBLIC_HOST:$WEB_PORT` | Origin the browser uses (trusted origin, websocket origin check); override behind a reverse proxy |
+| `WEB_BIND` | `127.0.0.1` / `0.0.0.0` | Vite listen address (loopback for `localhost`, all interfaces otherwise) |
 | `AGENTS_FS_ROOT` | `$HOME` | Project and agent folders must live inside this directory |
 | `AGENTS_SCROLLBACK_BYTES` | `524288` | Output kept per session and replayed to new viewers |
 | `AGENTS_TELEMETRY` | `true` | Inject the usage-reporting statusLine into `claude` agents |
-| `AGENTS_API_PORT` | `8710` | Backend port (used by the statusLine hook) |
+| `AGENTS_API_PORT` | `8710` | Backend port (also used by the statusLine hook) |
 
 ## How it works
 

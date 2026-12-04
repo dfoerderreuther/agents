@@ -19,8 +19,12 @@ def _load_env() -> None:
 
 _load_env()
 
-AUTH_URL = os.environ.get("AUTH_INTERNAL_URL", "http://127.0.0.1:3001")
-PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:5173")
+API_PORT = int(os.environ.get("AGENTS_API_PORT", 8710))
+AUTH_PORT = int(os.environ.get("AUTH_PORT", 8711))
+WEB_PORT = int(os.environ.get("WEB_PORT", 8700))
+PUBLIC_HOST = os.environ.get("PUBLIC_HOST") or "localhost"
+AUTH_URL = os.environ.get("AUTH_INTERNAL_URL", f"http://127.0.0.1:{AUTH_PORT}")
+PUBLIC_URL = os.environ.get("PUBLIC_URL") or f"http://{PUBLIC_HOST}:{WEB_PORT}"
 ALLOWED_ORIGINS = {PUBLIC_URL.rstrip("/")}
 FS_ROOT = Path(os.environ.get("AGENTS_FS_ROOT") or Path.home()).expanduser().resolve()
 DB_PATH = ROOT / "backend" / "agents.db"

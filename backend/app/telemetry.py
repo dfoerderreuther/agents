@@ -13,10 +13,9 @@ import sys
 import time
 from pathlib import Path
 
-from .config import ROOT
+from .config import API_PORT, ROOT
 
 ENABLED = os.environ.get("AGENTS_TELEMETRY", "true").lower() != "false"
-API_PORT = int(os.environ.get("AGENTS_API_PORT", 8710))
 TOKEN = secrets.token_urlsafe(32)  # per backend process; handed to sessions via env
 URL = f"http://127.0.0.1:{API_PORT}/internal/statusline"
 

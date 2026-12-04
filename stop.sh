@@ -4,6 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")"
 PIDFILE=.run/agents.pid
 APP_DIR=$(pwd -P)
+source ./env.sh
 
 if [[ -f $PIDFILE ]]; then
   pid=$(cat "$PIDFILE")
@@ -16,13 +17,13 @@ if [[ -f $PIDFILE ]]; then
 fi
 
 # Leftovers (e.g. started with `npm run dev` directly): only processes of this project.
-for p in $(lsof -nP -iTCP:5173 -iTCP:3001 -iTCP:8710 -sTCP:LISTEN -t 2>/dev/null); do
+for p in $(lsof -nP $PORTS_LSOF -sTCP:LISTEN -t 2>/dev/null); do
   cwd=$(lsof -a -p "$p" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
   [[ $cwd == "$APP_DIR"* ]] && kill -TERM "$p" 2>/dev/null
 done
 sleep 0.5
 
-left=$(lsof -nP -iTCP:5173 -iTCP:3001 -iTCP:8710 -sTCP:LISTEN -t 2>/dev/null)
+left=$(lsof -nP $PORTS_LSOF -sTCP:LISTEN -t 2>/dev/null)
 if [[ -n $left ]]; then
   echo "Stopped, but ports are still held by other processes: $(echo $left | tr '\n' ' ')"
 else
