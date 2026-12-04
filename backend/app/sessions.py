@@ -244,11 +244,17 @@ class SessionManager:
         if existing and existing.alive:
             return existing
         shell = os.environ.get("SHELL") or "/bin/zsh"
-        raw_command = (agent.get("command") or "claude").strip()
-        command = telemetry.wrap_command(raw_command, trigger_source_dirs(agent), agent.get("model"))
-        # Run the agent command inside an interactive login shell (so PATH and
-        # rc files apply); when it exits, fall back to a normal shell prompt.
-        script = f"{command}; exec {shlex.quote(shell)} -l -i"
+        if agent.get("mode") == "shell":
+            # Shell agent: a plain login shell, optionally running a startup command
+            # first (e.g. ./start.sh of a dev server); no claude wrapping or hooks.
+            raw_command = command = (agent.get("command") or "").strip()
+        else:
+            raw_command = (agent.get("command") or "claude").strip()
+            command = telemetry.wrap_command(raw_command, trigger_source_dirs(agent), agent.get("model"))
+        # Run the command inside an interactive login shell (so PATH and rc files
+        # apply); when it exits (or without one), you get a normal shell prompt.
+        login_shell = f"exec {shlex.quote(shell)} -l -i"
+        script = f"{command}; {login_shell}" if command else login_shell
         env = clean_env()
         env.update(
             TERM="xterm-256color",

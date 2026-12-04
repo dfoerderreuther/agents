@@ -71,6 +71,11 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
           <span style={{ fontWeight: 600, fontSize: 14, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {agent.name}
           </span>
+          {agent.mode === "shell" && (
+            <Tooltip title={agent.command ? `Shell · ${agent.command}` : "Shell"}>
+              <span className="mono" style={{ fontSize: 10, color: C.muted, border: `1px solid ${C.border}`, borderRadius: 4, padding: "0 4px" }}>&gt;_</span>
+            </Tooltip>
+          )}
           {agent.mode === "headless" && (
             <Tooltip title="Headless: runs claude -p per prompt">
               <span className="mono" style={{ fontSize: 10, color: C.muted, border: `1px solid ${C.border}`, borderRadius: 4, padding: "0 4px" }}>-p</span>

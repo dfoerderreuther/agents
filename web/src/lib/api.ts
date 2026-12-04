@@ -1,5 +1,6 @@
 export type Status = "stopped" | "idle" | "busy" | "exited";
-export type AgentMode = "terminal" | "headless";
+/** terminal: claude in a terminal · headless: claude -p per prompt · shell: a plain shell (optional startup command) */
+export type AgentMode = "terminal" | "headless" | "shell";
 export type PermissionMode = "acceptEdits" | "auto" | "dontAsk" | "plan" | "bypassPermissions";
 
 export type TranscriptEntry = { seq: number; at: number } & (
@@ -95,6 +96,26 @@ export interface Settings {
 
 export type SettingsInput = Partial<Omit<NtfySettings, "token_set">> & { token?: string | null };
 
+export interface FileEntry {
+  name: string;
+  /** Relative to the project folder. */
+  path: string;
+  dir: boolean;
+  size: number | null;
+  mtime: number | null;
+}
+
+export interface FileContent {
+  path: string;
+  name: string;
+  size: number;
+  mtime: number;
+  mime: string;
+  text: string | null;
+  binary: boolean;
+  too_large?: boolean;
+}
+
 export interface BoardGroup {
   id: string;
   name: string;
@@ -187,6 +208,16 @@ export const api = {
   stop: (id: string) => request<Agent>("POST", `/api/agents/${id}/stop`),
   restart: (id: string) => request<Agent>("POST", `/api/agents/${id}/restart`),
   prompt: (id: string, text?: string) => request<{ ok: boolean }>("POST", `/api/agents/${id}/prompt`, { text }),
+  listFiles: (project: string, path = "") =>
+    request<{ path: string; entries: FileEntry[]; truncated: boolean }>("GET", `/api/projects/${project}/files?path=${encodeURIComponent(path)}`),
+  readFile: (project: string, path: string) => request<FileContent>("GET", `/api/projects/${project}/file?path=${encodeURIComponent(path)}`),
+  writeFile: (project: string, path: string, text: string, mtime?: number | null) =>
+    request<FileEntry>("PUT", `/api/projects/${project}/file`, { path, text, mtime: mtime ?? null }),
+  createFile: (project: string, path: string, dir: boolean) => request<FileEntry>("POST", `/api/projects/${project}/files`, { path, dir }),
+  moveFile: (project: string, src: string, dst: string) => request<FileEntry>("POST", `/api/projects/${project}/files/move`, { src, dst }),
+  deleteFile: (project: string, path: string) => request<void>("DELETE", `/api/projects/${project}/files?path=${encodeURIComponent(path)}`),
+  rawUrl: (project: string, path: string, download = false) =>
+    `/api/projects/${project}/raw?path=${encodeURIComponent(path)}${download ? "&download=true" : ""}`,
   settings: () => request<Settings>("GET", "/api/settings"),
   saveSettings: (data: SettingsInput) => request<Settings>("PUT", "/api/settings", data),
   testNtfy: () => request<Settings>("POST", "/api/settings/test-ntfy"),

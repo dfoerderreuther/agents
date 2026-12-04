@@ -12,7 +12,7 @@ import hmac
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, field_validator
 
-from . import db, notify, telemetry, triggers
+from . import db, files, notify, telemetry, triggers
 from .auth import require_user, ws_user
 from .config import FS_ROOT
 from .headless import PERMISSION_MODES, build_argv, headless
@@ -36,7 +36,7 @@ async def lifespan(_: FastAPI):
             sync_job(agent)
         except ValueError as e:
             log.warning("invalid cron for %s: %s", agent["name"], e)
-        if agent["autostart"] and agent["mode"] == "terminal" and not db.project_paused(agent) and Path(agent["home_dir"]).is_dir():
+        if agent["autostart"] and agent["mode"] != "headless" and not db.project_paused(agent) and Path(agent["home_dir"]).is_dir():
             manager.start(agent)
     monitor = asyncio.create_task(triggers.idle_monitor())
     notifier = asyncio.create_task(notify.monitor())
@@ -49,6 +49,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Agents", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(files.router)
 
 
 # --- helpers -----------------------------------------------------------------
@@ -87,9 +88,10 @@ class AgentBase(BaseModel):
     @field_validator("command", check_fields=False)
     @classmethod
     def _command(cls, v):
-        if v is not None and (not v.strip() or "\n" in v):
-            raise ValueError("command must be a single non-empty line")
-        return v
+        # Empty is allowed: a shell agent without a startup command is just a shell.
+        if v is not None and "\n" in v:
+            raise ValueError("command must be a single line")
+        return v.strip() if v is not None else v
 
     @field_validator("cron_expr", check_fields=False)
     @classmethod
@@ -113,7 +115,7 @@ class AgentCreate(AgentBase):
     cron_prompt: str | None = Field(default=None, max_length=20000)
     project_id: str | None = None
     create_home: bool = False
-    mode: Literal["terminal", "headless"] = "terminal"
+    mode: Literal["terminal", "headless", "shell"] = "terminal"
     permission_mode: Literal[PERMISSION_MODES] = "acceptEdits"
     allowed_tools: str | None = Field(default=None, max_length=2000)
     keep_conversation: bool = True
@@ -136,7 +138,7 @@ class AgentUpdate(AgentBase):
     cron_prompt: str | None = Field(default=None, max_length=20000)
     project_id: str | None = None
     create_home: bool = False
-    mode: Literal["terminal", "headless"] | None = None
+    mode: Literal["terminal", "headless", "shell"] | None = None
     permission_mode: Literal[PERMISSION_MODES] | None = None
     allowed_tools: str | None = Field(default=None, max_length=2000)
     keep_conversation: bool | None = None
@@ -296,7 +298,7 @@ async def create_agent(body: AgentCreate, _: dict = Depends(require_user)):
     check_headless(data)
     agent = db.create_agent(data)
     sync_job(agent)
-    if agent["autostart"] and agent["mode"] == "terminal":
+    if agent["autostart"] and agent["mode"] != "headless":
         manager.start(agent)
     return serialize(agent)
 

@@ -8,6 +8,7 @@ import {
   CompressOutlined,
   ExpandOutlined,
   FolderAddOutlined,
+  FolderOpenOutlined,
   InboxOutlined,
   KeyOutlined,
   LogoutOutlined,
@@ -22,6 +23,7 @@ import { signOut, type SessionUser } from "../lib/auth";
 import ChangePasswordDialog from "./ChangePasswordDialog";
 import UsersDialog from "./UsersDialog";
 import SettingsDialog from "./SettingsDialog";
+import FileBrowser from "./FileBrowser";
 import { shortPath } from "../lib/format";
 import { C } from "../theme";
 import AgentCard from "./AgentCard";
@@ -85,6 +87,7 @@ export default function Dashboard({ user }: Props) {
   // ?agent=<id> (links in notifications) opens that agent's detail view.
   const [detailId, setDetailId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("agent"));
   const [account, setAccount] = useState<"users" | "password" | "settings" | null>(null);
+  const [filesOf, setFilesOf] = useState<Project | null>(null);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -341,6 +344,9 @@ export default function Dashboard({ user }: Props) {
                       </Popconfirm>
                     ))}
                     {current && (
+                      <Button icon={<FolderOpenOutlined />} onClick={() => setFilesOf(current)}>Files</Button>
+                    )}
+                    {current && (
                       <Button icon={<SettingOutlined />} onClick={() => setEditingProject(current)}>Project</Button>
                     )}
                     <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing("new")}>New agent</Button>
@@ -450,6 +456,7 @@ export default function Dashboard({ user }: Props) {
       )}
       {account === "users" && <UsersDialog me={user} onClose={() => setAccount(null)} />}
       {account === "settings" && <SettingsDialog onClose={() => setAccount(null)} />}
+      {filesOf && <FileBrowser project={filesOf} onClose={() => setFilesOf(null)} />}
       {account === "password" && <ChangePasswordDialog onClose={() => setAccount(null)} onDone={() => setAccount(null)} />}
     </Layout>
   );

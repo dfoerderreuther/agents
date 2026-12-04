@@ -79,6 +79,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
             </span>
           )}
           <span className="path" title={agent.home_dir}>{rel != null ? `./${rel}` : shortPath(agent.home_dir, fsRoot)}</span>
+          {agent.mode === "shell" && <Tooltip title={agent.command ? `Shell, runs ${agent.command} at start` : "Shell"}><span>shell</span></Tooltip>}
           {headless && <Tooltip title={`Runs claude -p per prompt · ${agent.permission_mode}${agent.allowed_tools ? ` · ${agent.allowed_tools}` : ""}`}><span>headless</span></Tooltip>}
           {running && started_at && !headless && <span>up {uptime(started_at)}</span>}
           {t?.model ? <span>{t.model}</span> : agent.model && <span>{agent.model}</span>}
@@ -189,7 +190,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
             <div className="term-empty">
               <div>
                 <div className="mono" style={{ color: "#c3c8d3", marginBottom: 6 }}>
-                  <span style={{ color: agent.color }}>$</span> {agent.command}
+                  <span style={{ color: agent.color }}>$</span> {agent.command || (agent.mode === "shell" ? "shell" : "claude")}
                 </div>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>Session not running</Typography.Text>
                 <div style={{ marginTop: 16 }}>

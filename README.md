@@ -5,9 +5,10 @@ projects.
 
 - **Projects** have a name, a color, a description and a **folder**, and can be paused.
 - **Agents** belong to a project and work in its folder (an own or shared subfolder is optional).
-  Each agent has a name, a color, a model, a status and an optional cron schedule. It runs either
-  as a live **terminal** session of `claude` or **headless** (`claude -p` per prompt, with a
-  transcript).
+  Each agent has a name, a color, a status and an optional cron schedule. It runs as **Claude**
+  in a live terminal, **Claude headless** (`claude -p` per prompt, with a transcript), or as a
+  plain **Shell** with an optional startup command (e.g. a dev server, whose output is the log).
+- **Files**: a file browser per project, with a tree and an editor/viewer (markdown, code, images).
 - **Board**: agents as boxes you can arrange and group; **triggers** let one agent prompt another
   when it finishes a turn.
 - **Users**: a default admin account, user management, no public sign-up.
@@ -75,6 +76,19 @@ Configuration lives in `.env` (see `.env.example`). `BETTER_AUTH_SECRET` is gene
 - **Sessions are persistent.** Each agent's process runs in a PTY owned by the backend.
   Collapsing a card or closing the tab only detaches the viewer. The scrollback is replayed when you
   reconnect. Several tabs can watch the same session.
+- **Shell agents.** *Runs as → Shell* opens a login shell in the working folder. An optional
+  startup command (`./start.sh`, `npm run dev`) runs first; its output is what you see, and when
+  it ends you get the shell prompt. With *autostart*, a dev server comes up with the backend. No
+  Claude wrapping, model or hooks.
+- **Files.** The project header's *Files* button opens a file browser for the project folder:
+  a tree ([react-arborist](https://github.com/brimdata/react-arborist); folders load when opened,
+  double-click renames, drag to move, toolbar for new file/folder, delete, hidden files) and a
+  viewer: markdown in [@uiw/react-md-editor](https://github.com/uiwjs/react-md-editor) (preview,
+  split, edit; sanitized), other text in [CodeMirror 6](https://codemirror.net/) with syntax
+  highlighting, images inline, binary or large files (over 2 MB) as download. Save with ⌘S; if
+  the file changed on disk meanwhile (an agent wrote it), you choose to overwrite or reload.
+  All paths are confined to the project folder (`..` and symlinks pointing outside are refused;
+  deleting a symlink removes only the link). HTML/SVG are never rendered from the app's origin.
 - **Model.** Choose an alias (`opus`, `sonnet`, `haiku`, `fable`) or type a full model name; it is
   passed as `--model`, unless the command already sets one. Empty means claude's default. Running
   terminal agents pick up a change at their next start.
@@ -243,11 +257,13 @@ start.sh / stop.sh   run all services in the background
 auth/      better-auth server (src/index.ts): username + admin plugins, default admin, no sign-up
 backend/   FastAPI app (app/):
              main.py        API + websocket          sessions.py   terminal sessions (PTY, pyte screen)
+             files.py       project file browser API
              headless.py    claude -p runs           scheduler.py  cron + prompt queue
              triggers.py    agent-to-agent triggers  notify.py     ntfy, login check
              telemetry.py   --settings for agents    auth.py       session check against auth service
              statusline_hook.py, event_hook.py       hook commands run inside agent sessions
 web/       React + Ant Design UI (src/components): Dashboard, Board (React Flow), AgentCard,
-           Terminal (xterm.js), Transcript, AgentDialog, ProjectDialog, TriggerDialog, FolderPicker,
-           UsageWidget, SettingsDialog, UsersDialog, ChangePasswordDialog, Login
+           Terminal (xterm.js), Transcript, FileBrowser + FileViewer, AgentDialog, ProjectDialog,
+           TriggerDialog, FolderPicker, UsageWidget, SettingsDialog, UsersDialog,
+           ChangePasswordDialog, Login, ErrorBoundary
 ```

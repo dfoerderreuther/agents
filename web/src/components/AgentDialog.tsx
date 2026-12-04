@@ -59,6 +59,7 @@ export default function AgentDialog({ agent, projects, defaultProjectId, fsRoot,
   });
   const commandSetsModel = /(^|\s)--model(\s|=)/.test(form.command);
   const headless = form.mode === "headless";
+  const shell = form.mode === "shell";
   const project = projects.find((p) => p.id === form.project_id);
   const initialSub = agent && project ? relativeTo(agent.home_dir, project.folder) : null;
   // Agents work in the project folder; an own (or shared) subfolder is the exception.
@@ -241,25 +242,43 @@ export default function AgentDialog({ agent, projects, defaultProjectId, fsRoot,
           label="Runs as"
           extra={headless
             ? "Each prompt (typed, scheduled or from a trigger) runs claude -p once, with no terminal. Same claude login as terminal agents. Shows a transcript instead of a terminal."
-            : "A live terminal session you can watch and type into."}
+            : shell
+              ? "A plain shell in the working folder. Optionally runs a startup command (e.g. a dev server); its output is the log you see."
+              : "Claude in a live terminal session you can watch and type into."}
         >
           <Segmented
             value={form.mode}
-            onChange={(v) => set("mode", v as AgentInput["mode"])}
-            options={[{ value: "terminal", label: "Terminal" }, { value: "headless", label: "Headless" }]}
+            onChange={(v) => {
+              const next = v as AgentInput["mode"];
+              setForm((f) => ({
+                ...f,
+                mode: next,
+                // The default "claude" command makes no sense for a shell, and vice versa.
+                command: next === "shell" && f.command.trim() === "claude" ? "" : next !== "shell" && !f.command.trim() ? "claude" : f.command,
+              }));
+            }}
+            options={[
+              { value: "terminal", label: "Claude" },
+              { value: "headless", label: "Claude headless" },
+              { value: "shell", label: "Shell" },
+            ]}
           />
         </Form.Item>
 
         <Form.Item
-          label="Command"
+          label={shell ? "Startup command (optional)" : "Command"}
           extra={headless
             ? <span>Must start with <code>claude</code>; options like <code>--model opus</code> are kept. <code>-p</code>, output format and session flags are added per run.</span>
-            : <span>Runs in a login shell in the working folder. Try <code>claude --continue</code> or <code>claude --model opus</code>.</span>}
+            : shell
+              ? <span>Runs when the session starts, e.g. <code>./start.sh</code> or <code>npm run dev</code>. When it ends you get the shell prompt. Empty: just a shell.</span>
+              : <span>Runs in a login shell in the working folder. Try <code>claude --continue</code> or <code>claude --model opus</code>.</span>}
         >
           <Input prefix={<span style={{ color: form.color, fontFamily: MONO }}>$</span>} style={{ fontFamily: MONO, fontSize: 13 }}
+            placeholder={shell ? "npm run dev" : "claude"}
             value={form.command} onChange={(e) => set("command", e.target.value)} />
         </Form.Item>
 
+        {!shell && (<>
         <Form.Item
           label="Model"
           extra={commandSetsModel ? "The command sets --model; it wins over this choice." : "Pick an alias or type a full model name. Empty: claude's default. Running terminal agents pick it up at their next start."}
@@ -291,6 +310,7 @@ export default function AgentDialog({ agent, projects, defaultProjectId, fsRoot,
             ]}
           />
         </Form.Item>
+        </>)}
 
         {headless ? (
           <>
@@ -340,7 +360,7 @@ export default function AgentDialog({ agent, projects, defaultProjectId, fsRoot,
           title={
             <div style={{ padding: "4px 0" }}>
               <div style={{ fontWeight: 500 }}>Scheduled prompt</div>
-              <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>{headless ? "Runs a prompt on a cron schedule" : "Types a prompt into the session on a cron schedule"}</Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>{headless ? "Runs a prompt on a cron schedule" : shell ? "Types a command into the shell on a cron schedule" : "Types a prompt into the session on a cron schedule"}</Typography.Text>
             </div>
           }
           extra={<Switch checked={form.cron_enabled} onChange={(v) => set("cron_enabled", v)} />}
