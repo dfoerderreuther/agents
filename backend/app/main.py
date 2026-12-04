@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -481,6 +482,7 @@ async def hook_event(request: Request):
     if body.get("event") == "Notification":
         notify.on_notification(agent_id, body.get("notification_type"))
     elif body.get("event") == "UserPromptSubmit":
+        manager.get(agent_id).last_submit_at = time.time()
         notify.clear(agent_id)
         triggers.on_turn_start(agent_id)
     elif body.get("event") == "Stop":

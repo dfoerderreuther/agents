@@ -43,6 +43,7 @@ class Session:
     buffer: bytearray = field(default_factory=bytearray)
     subscribers: set[asyncio.Queue] = field(default_factory=set)
     hooks: bool = False  # Claude Code Stop hook reports turn ends for this session
+    last_submit_at: float = 0.0  # last UserPromptSubmit hook (claude sessions)
     # Rendered terminal screen (Claude redraws only changed cells, so the raw output
     # stream doesn't contain dialogs as readable text).
     screen: pyte.Screen | None = None
@@ -161,6 +162,23 @@ class Session:
         """Last non-empty lines of the rendered screen, whitespace removed, lowercase."""
         rows = [r for r in self.screen.display if r.strip()]
         return re.sub(r"\s+", "", "".join(rows[-lines:])).lower()
+
+    def input_ready(self) -> bool:
+        """Claude's input box is on screen (a row starting with the "❯" prompt)."""
+        rows = [r.strip().strip("│").strip() for r in self.screen.display if r.strip()]
+        return any(r.startswith("❯") for r in rows[-12:])
+
+    async def wait_ready(self, timeout: float = 60.0) -> bool:
+        """Wait until claude shows its input box (or a dialog) and output settled. Output
+        going quiet alone isn't enough: claude shows a blank screen while it boots."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if not self.alive:
+                return False
+            if (self.input_ready() or self.awaiting_trust()) and time.time() - self.last_output_at >= 1.5:
+                return True
+            await asyncio.sleep(0.5)
+        return False
 
     def awaiting_trust(self) -> bool:
         """Claude's "trust this folder" dialog is open."""

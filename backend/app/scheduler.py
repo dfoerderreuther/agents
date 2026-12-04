@@ -81,7 +81,8 @@ async def run_prompt(agent_id: str, text: str | None = None, source: str = "manu
         if not session or not session.alive:
             session = manager.start(agent)
             await asyncio.sleep(2.0)
-            if not await session.wait_quiet(quiet=3.0, timeout=45):
+            ready = await (session.wait_ready(timeout=60) if session.hooks else session.wait_quiet(quiet=3.0, timeout=45))
+            if not ready:
                 return _record(agent_id, source, "failed: session did not become ready")
         elif session.status() == "busy":
             if not await session.wait_quiet(quiet=5.0, timeout=600):
@@ -89,5 +90,17 @@ async def run_prompt(agent_id: str, text: str | None = None, source: str = "manu
 
         if session.awaiting_trust():
             return _record(agent_id, source, "skipped: Claude is asking to trust this folder; open the terminal and confirm once")
+        sent_at = time.time()
         await session.send_prompt(prompt)
+        if session.hooks:
+            # Confirm via the UserPromptSubmit hook; if Enter got lost, press it once more.
+            for attempt in range(2):
+                for _ in range(16):
+                    if session.last_submit_at >= sent_at:
+                        return _record(agent_id, source, "sent")
+                    await asyncio.sleep(0.5)
+                if attempt == 0 and session.alive:
+                    log.info("prompt for %s not submitted yet, pressing Enter again", agent_id)
+                    session.write(b"\r")
+            return _record(agent_id, source, "failed: claude did not accept the prompt (check the terminal)")
         return _record(agent_id, source, "sent")

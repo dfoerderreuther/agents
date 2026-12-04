@@ -143,8 +143,13 @@ last fired; click the line to edit or remove the trigger.
 - "Changed during the turn" means modified since the turn started. Agents sharing a folder don't
   pick up each other's earlier work, but changes another agent makes in the same folder while the
   turn runs are included.
-- The same file version never fires twice. There are at most 5 prompts per turn and
-  30 per trigger per hour, which stops A ↔ B loops from running away.
+- The same file version never fires twice, and there are at most 5 prompts per turn.
+- Loop guard: a turn started by a trigger counts one more hop than the turn that sent it;
+  a cron, manual or typed prompt starts at zero. After 10 hops in a row triggers stop
+  (shown on the trigger), which ends A ↔ B ping-pong without limiting frequent triggers.
+- If the target agent isn't running, the trigger starts it, waits for Claude's input box
+  and checks via the prompt hook that the prompt was accepted (pressing Enter once more if
+  needed); otherwise the trigger shows "failed".
 - Hidden folders, `node_modules`, `.venv` and build folders are not scanned.
 - An agent cannot trigger itself. Deleting an agent removes its triggers.
 
