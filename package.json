@@ -1,0 +1,11 @@
+{
+  "name": "agents",
+  "private": true,
+  "scripts": {
+    "setup": "npm --prefix auth install && npm --prefix web install && cd backend && uv sync",
+    "dev": "concurrently -k -n auth,api,web -c magenta,cyan,green \"npm --prefix auth run dev\" \"cd backend && uv run uvicorn app.main:app --host 127.0.0.1 --port 8710 --reload --reload-dir app\" \"npm --prefix web run dev\""
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

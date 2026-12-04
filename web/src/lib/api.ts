@@ -1,0 +1,218 @@
+export type Status = "stopped" | "idle" | "busy" | "exited";
+export type AgentMode = "terminal" | "headless";
+export type PermissionMode = "acceptEdits" | "auto" | "dontAsk" | "plan" | "bypassPermissions";
+
+export type TranscriptEntry = { seq: number; at: number } & (
+  | { kind: "prompt"; text: string; source: string; resumed: boolean }
+  | { kind: "text" | "info" | "error"; text: string }
+  | { kind: "tool"; name: string; id: string; input: string }
+  | { kind: "tool_result"; id: string; text: string; error: boolean }
+  | { kind: "result"; ok: boolean; subtype: string; text: string; cost_usd: number | null; duration_ms: number | null; turns: number | null; denied: string[] }
+);
+
+export interface Transcript {
+  entries: TranscriptEntry[];
+  seq: number;
+  runtime: Agent["runtime"];
+  last_run: Agent["last_run"];
+  session: string | null;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  color: string;
+  home_dir: string;
+  command: string;
+  autostart: boolean;
+  collapsed: boolean;
+  cron_enabled: boolean;
+  cron_expr: string | null;
+  cron_prompt: string | null;
+  position: number;
+  created_at: number;
+  project_id: string | null;
+  board_x: number | null;
+  board_y: number | null;
+  /** Board group; board_x/board_y are relative to the group while set. */
+  group_id: string | null;
+  /** "headless": each prompt runs `claude -p`; there is no terminal session. */
+  mode: AgentMode;
+  permission_mode: PermissionMode;
+  allowed_tools: string | null;
+  keep_conversation: boolean;
+  claude_session: string | null;
+  /** Passed as --model unless the command sets one; null = claude's default. */
+  model: string | null;
+  /** Push notification when waiting for input. "auto": only scheduled or triggered agents. */
+  notify_input: "auto" | "on" | "off";
+  runtime: {
+    status: Status;
+    started_at: number | null;
+    exit_code: number | null;
+    last_output_at: number | null;
+  };
+  next_run: number | null;
+  last_run: { at: number; source: string; result: string } | null;
+  telemetry: {
+    model: string | null;
+    context_pct: number | null;
+    context_size: number | null;
+    cost_usd: number | null;
+    updated_at: number;
+  } | null;
+}
+
+export interface Trigger {
+  id: string;
+  source_id: string;
+  target_id: string;
+  pattern: string;
+  prompt: string;
+  enabled: boolean;
+  created_at: number;
+  last_fired: { at: number; file: string | null; result: string } | null;
+}
+
+export interface NtfySettings {
+  enabled: boolean;
+  server: string;
+  topic: string;
+  token_set: boolean;
+  priority: number;
+  delay_s: number;
+  notify_idle: boolean;
+  public_url: string;
+  login_check: boolean;
+  login_remind_h: number;
+}
+
+export interface Settings {
+  ntfy: NtfySettings;
+  login: { logged_in: boolean | null; checked_at: number | null; detail: string | null; error: string | null; reminded_at: number | null };
+  last_send: { at: number | null; ok: boolean | null; error: string | null };
+}
+
+export type SettingsInput = Partial<Omit<NtfySettings, "token_set">> & { token?: string | null };
+
+export interface BoardGroup {
+  id: string;
+  name: string;
+  color: string;
+  project_id: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type TriggerInput = Pick<Trigger, "source_id" | "target_id" | "pattern" | "prompt" | "enabled">;
+
+export interface UsageWindow {
+  used_percentage: number;
+  resets_at?: number;
+}
+
+export interface Usage {
+  enabled: boolean;
+  windows: Partial<Record<"five_hour" | "seven_day" | "spend_limit", UsageWindow>> & Record<string, UsageWindow>;
+  updated_at: number | null;
+  source_agent_id: string | null;
+  session_cost_usd: number;
+}
+
+export type AgentInput = Pick<
+  Agent,
+  "name" | "color" | "home_dir" | "command" | "autostart" | "cron_enabled" | "cron_expr" | "cron_prompt" | "project_id"
+  | "mode" | "permission_mode" | "allowed_tools" | "keep_conversation" | "model" | "notify_input"
+> & { create_home?: boolean };
+
+export interface Project {
+  id: string;
+  name: string;
+  color: string;
+  folder: string;
+  description: string | null;
+  position: number;
+  created_at: number;
+  /** Paused: schedules, triggers and autostart of its agents are off. */
+  paused: boolean;
+}
+
+export type ProjectInput = Pick<Project, "name" | "color" | "folder" | "description"> & { create_folder?: boolean };
+
+export interface FsListing {
+  path: string;
+  parent: string | null;
+  root: string;
+  entries: { name: string; path: string }[];
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    credentials: "same-origin",
+    headers: body !== undefined ? { "content-type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const data = await res.json();
+      if (typeof data.detail === "string") msg = data.detail;
+      else if (Array.isArray(data.detail))
+        msg = data.detail.map((d: { msg: string }) => d.msg.replace(/^Value error, /, "")).join("; ");
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(res.status, msg);
+  }
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+export const api = {
+  me: () => request<{ fs_root: string; shell: string }>("GET", "/api/me"),
+  agents: () => request<Agent[]>("GET", "/api/agents"),
+  create: (data: AgentInput) => request<Agent>("POST", "/api/agents", data),
+  update: (id: string, data: Partial<AgentInput> & { collapsed?: boolean; board_x?: number; board_y?: number; group_id?: string | null }) =>
+    request<Agent>("PATCH", `/api/agents/${id}`, data),
+  remove: (id: string) => request<void>("DELETE", `/api/agents/${id}`),
+  start: (id: string) => request<Agent>("POST", `/api/agents/${id}/start`),
+  stop: (id: string) => request<Agent>("POST", `/api/agents/${id}/stop`),
+  restart: (id: string) => request<Agent>("POST", `/api/agents/${id}/restart`),
+  prompt: (id: string, text?: string) => request<{ ok: boolean }>("POST", `/api/agents/${id}/prompt`, { text }),
+  settings: () => request<Settings>("GET", "/api/settings"),
+  saveSettings: (data: SettingsInput) => request<Settings>("PUT", "/api/settings", data),
+  testNtfy: () => request<Settings>("POST", "/api/settings/test-ntfy"),
+  checkLogin: () => request<Settings>("POST", "/api/settings/check-login"),
+  transcript: (id: string, after = 0) => request<Transcript>("GET", `/api/agents/${id}/transcript?after=${after}`),
+  cancel: (id: string) => request<{ ok: boolean }>("POST", `/api/agents/${id}/cancel`),
+  newConversation: (id: string) => request<{ ok: boolean }>("POST", `/api/agents/${id}/new-conversation`),
+  reorder: (ids: string[]) => request<{ ok: boolean }>("POST", "/api/agents/reorder", { ids }),
+  usage: () => request<Usage>("GET", "/api/usage"),
+  triggers: () => request<Trigger[]>("GET", "/api/triggers"),
+  createTrigger: (data: TriggerInput) => request<Trigger>("POST", "/api/triggers", data),
+  updateTrigger: (id: string, data: Partial<TriggerInput>) => request<Trigger>("PATCH", `/api/triggers/${id}`, data),
+  removeTrigger: (id: string) => request<void>("DELETE", `/api/triggers/${id}`),
+  groups: () => request<BoardGroup[]>("GET", "/api/groups"),
+  createGroup: (data: Omit<BoardGroup, "id">) => request<BoardGroup>("POST", "/api/groups", data),
+  updateGroup: (id: string, data: Partial<Omit<BoardGroup, "id" | "project_id">>) => request<BoardGroup>("PATCH", `/api/groups/${id}`, data),
+  removeGroup: (id: string) => request<void>("DELETE", `/api/groups/${id}`),
+  projects: () => request<Project[]>("GET", "/api/projects"),
+  createProject: (data: ProjectInput) => request<Project>("POST", "/api/projects", data),
+  updateProject: (id: string, data: Partial<ProjectInput> & { paused?: boolean }) => request<Project>("PATCH", `/api/projects/${id}`, data),
+  removeProject: (id: string) => request<void>("DELETE", `/api/projects/${id}`),
+  fsList: (path?: string, base?: string) => {
+    const q = new URLSearchParams();
+    if (path) q.set("path", path);
+    if (base) q.set("base", base);
+    return request<FsListing>("GET", `/api/fs/list${q.size ? `?${q}` : ""}`);
+  },
+  mkdir: (path: string) => request<{ path: string }>("POST", "/api/fs/mkdir", { path }),
+};

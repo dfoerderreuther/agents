@@ -1,0 +1,66 @@
+import { theme, type ThemeConfig } from "antd";
+
+export const C = {
+  bg: "#0b0d11",
+  panel: "#11141a",
+  panel2: "#161a22",
+  border: "#252b37",
+  borderSoft: "#1b2029",
+  text: "#e7e9ee",
+  muted: "#8a93a6",
+  faint: "#5d6576",
+  accent: "#c8f560",
+  busy: "#ffb84d",
+  idle: "#5cf2a5",
+  dead: "#ff6b6b",
+  info: "#7c9cff",
+};
+
+export const MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+
+export const appTheme: ThemeConfig = {
+  algorithm: theme.darkAlgorithm,
+  token: {
+    colorPrimary: C.accent,
+    colorInfo: C.info,
+    colorSuccess: C.idle,
+    colorWarning: C.busy,
+    colorError: C.dead,
+    colorLink: C.accent,
+    colorBgBase: C.bg,
+    colorBgLayout: C.bg,
+    colorBgContainer: C.panel,
+    colorBgElevated: C.panel2,
+    colorBorder: C.border,
+    colorBorderSecondary: C.borderSoft,
+    colorText: C.text,
+    colorTextSecondary: C.muted,
+    colorTextTertiary: C.faint,
+    borderRadius: 10,
+    borderRadiusSM: 6,
+    fontFamily: '"Inter Tight Variable", ui-sans-serif, system-ui, sans-serif',
+    fontFamilyCode: MONO,
+    fontSize: 14,
+    controlHeight: 34,
+  },
+  components: {
+    Button: { primaryColor: C.bg, primaryShadow: "none", defaultShadow: "none", dangerShadow: "none", fontWeight: 500 },
+    Layout: { headerBg: "rgba(11,13,17,0.82)", siderBg: "#0d1015", bodyBg: C.bg, headerPadding: "0 20px", headerHeight: 60 },
+    Menu: {
+      itemBg: "transparent",
+      itemHeight: 38,
+      itemBorderRadius: 8,
+      itemMarginInline: 8,
+      itemSelectedBg: "rgba(200,245,96,0.10)",
+      itemSelectedColor: C.text,
+      itemHoverBg: "rgba(255,255,255,0.04)",
+      groupTitleColor: C.faint,
+      groupTitleFontSize: 11,
+    },
+    Card: { headerHeightSM: 58, paddingSM: 14 },
+    Modal: { contentBg: C.panel, headerBg: C.panel, footerBg: C.panel, titleFontSize: 17 },
+    Tooltip: { colorBgSpotlight: "#232936" },
+    Tag: { defaultBg: "rgba(255,255,255,0.04)" },
+    Progress: { remainingColor: "rgba(255,255,255,0.08)" },
+  },
+};

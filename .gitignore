@@ -1,0 +1,35 @@
+# Dependencies and build output
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.py[cod]
+*.tsbuildinfo
+.vite/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Local data: users and sessions (auth/auth.db), agents, projects, settings and
+# the ntfy token (backend/agents.db)
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Generated at runtime: status line / hook settings with local paths, headless
+# transcripts (prompts and agent output)
+.runtime/
+
+# start.sh pid file and logs
+.run/
+*.log
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

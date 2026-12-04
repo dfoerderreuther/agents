@@ -1,0 +1,295 @@
+"""Persistent PTY sessions, one per agent.
+
+A session outlives websocket connections: collapsing a card or reloading the
+page detaches the viewer, the shell (and Claude inside it) keeps running. A
+bounded scrollback buffer is replayed to every newly attached viewer.
+"""
+
+import asyncio
+import os
+import re
+import shlex
+import signal
+import time
+from dataclasses import dataclass, field
+
+import pyte
+from ptyprocess import PtyProcess
+
+from . import db, telemetry
+from .config import SCROLLBACK_BYTES
+
+BUSY_WINDOW = 2.5  # seconds of recent output that count as "busy"
+ECHO_WINDOW = 1.0  # output this soon after input/resize is treated as echo/redraw
+# Markers a parent Claude Code process sets for its own session. Leaking them into
+# agent sessions makes Claude treat itself as a child (e.g. transcripts not saved).
+_STRIP_ENV = {"CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_EXECPATH"}
+_STRIP_PREFIXES = ("CLAUDE_CODE_SESSION", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_MESSAGING", "CLAUDE_CODE_BRIDGE", "npm_")
+_ANSI = re.compile(rb"\x1b\[[0-9;?<>=]*[a-zA-Z~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]")
+
+
+@dataclass
+class Session:
+    agent_id: str
+    proc: PtyProcess
+    started_at: float = field(default_factory=time.time)
+    last_output_at: float = field(default_factory=time.time)
+    last_input_at: float = 0.0
+    last_resize_at: float = 0.0
+    # Output not caused by a keystroke echo or resize redraw: real work.
+    last_active_at: float = field(default_factory=time.time)
+    exit_code: int | None = None
+    exited_at: float | None = None
+    buffer: bytearray = field(default_factory=bytearray)
+    subscribers: set[asyncio.Queue] = field(default_factory=set)
+    hooks: bool = False  # Claude Code Stop hook reports turn ends for this session
+    # Rendered terminal screen (Claude redraws only changed cells, so the raw output
+    # stream doesn't contain dialogs as readable text).
+    screen: pyte.Screen | None = None
+    stream: pyte.ByteStream | None = None
+
+    def __post_init__(self) -> None:
+        rows, cols = self.proc.getwinsize()
+        self.screen = pyte.Screen(cols, rows)
+        self.stream = pyte.ByteStream(self.screen)
+
+    @property
+    def alive(self) -> bool:
+        return self.exited_at is None
+
+    # -- output -------------------------------------------------------------
+    def _on_readable(self) -> None:
+        try:
+            data = os.read(self.proc.fd, 65536)
+        except OSError:
+            data = b""
+        if not data:
+            self._on_exit()
+            return
+        now = time.time()
+        self.last_output_at = now
+        if now - max(self.last_input_at, self.last_resize_at) > ECHO_WINDOW:
+            self.last_active_at = now
+        self.buffer += data
+        try:
+            self.stream.feed(data)
+        except Exception:  # never let the emulator break the session
+            pass
+        if len(self.buffer) > SCROLLBACK_BYTES:
+            cut = len(self.buffer) - SCROLLBACK_BYTES
+            nl = self.buffer.find(b"\n", cut)
+            del self.buffer[: nl + 1 if nl != -1 else cut]
+        self._broadcast(data)
+
+    def _on_exit(self) -> None:
+        asyncio.get_running_loop().remove_reader(self.proc.fd)
+        asyncio.get_running_loop().create_task(self._reap())
+
+    async def _reap(self) -> None:
+        # The pty closed; reap the child without blocking the event loop.
+        for _ in range(50):
+            try:
+                if not self.proc.isalive():
+                    break
+            except Exception:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            try:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.exit_code = self.proc.exitstatus if self.proc.exitstatus is not None else self.proc.signalstatus
+        try:
+            self.proc.close(force=True)
+        except Exception:
+            pass
+        self.exited_at = time.time()
+        msg = f"\r\n\x1b[2m[process exited with code {self.exit_code}]\x1b[0m\r\n".encode()
+        self.buffer += msg
+        self._broadcast(msg)
+        self._broadcast(None)  # sentinel: tell viewers the session ended
+
+    def _broadcast(self, item: bytes | None) -> None:
+        for q in list(self.subscribers):
+            try:
+                q.put_nowait(item)
+            except asyncio.QueueFull:
+                self.subscribers.discard(q)  # slow viewer: drop it, it can reconnect
+
+    def attach(self) -> asyncio.Queue:
+        """Subscribe a viewer. Snapshot + subscribe happen atomically (no await)."""
+        q: asyncio.Queue = asyncio.Queue(maxsize=2000)
+        q.put_nowait(bytes(self.buffer))
+        if self.alive:
+            self.subscribers.add(q)
+        else:
+            q.put_nowait(None)
+        return q
+
+    def detach(self, q: asyncio.Queue) -> None:
+        self.subscribers.discard(q)
+
+    # -- input --------------------------------------------------------------
+    def write(self, data: bytes) -> None:
+        if self.alive:
+            self.last_input_at = time.time()
+            try:
+                os.write(self.proc.fd, data)
+            except OSError:
+                pass  # pty is closing; _reap will finish the exit
+
+    def resize(self, cols: int, rows: int) -> None:
+        if self.alive and 0 < cols < 1000 and 0 < rows < 500:
+            if self.proc.getwinsize() != (rows, cols):
+                self.last_resize_at = time.time()
+                self.proc.setwinsize(rows, cols)
+                self.screen.resize(rows, cols)
+
+    async def send_prompt(self, text: str) -> None:
+        # Bracketed paste so multi-line prompts arrive as one message, then Enter.
+        self.write(b"\x1b[200~" + text.encode() + b"\x1b[201~")
+        await asyncio.sleep(0.4)
+        self.write(b"\r")
+
+    def screen_tail(self, n: int = 6000) -> str:
+        """Recent output as plain text (escape codes and whitespace removed)."""
+        raw = _ANSI.sub(b"", bytes(self.buffer[-n:])).decode(errors="replace")
+        return re.sub(r"\s+", "", raw).lower()
+
+    def screen_bottom(self, lines: int = 8) -> str:
+        """Last non-empty lines of the rendered screen, whitespace removed, lowercase."""
+        rows = [r for r in self.screen.display if r.strip()]
+        return re.sub(r"\s+", "", "".join(rows[-lines:])).lower()
+
+    def awaiting_trust(self) -> bool:
+        """Claude's "trust this folder" dialog is open."""
+        return "trustthisfolder" in self.screen_bottom(12) and "esctocancel" in self.screen_bottom(3)
+
+    def awaiting_choice(self) -> bool:
+        """A Claude decision dialog is open: permission prompt, question with options,
+        plan approval… They all end with "Esc to cancel"; the normal input prompt and a
+        working agent ("esc to interrupt") don't."""
+        return self.alive and self.status() == "idle" and "esctocancel" in self.screen_bottom(3)
+
+    def status(self) -> str:
+        if not self.alive:
+            return "exited"
+        return "busy" if time.time() - self.last_active_at < BUSY_WINDOW else "idle"
+
+    async def wait_quiet(self, quiet: float = 3.0, timeout: float = 60.0) -> bool:
+        """Wait until there was no output for `quiet` seconds."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if not self.alive:
+                return False
+            if time.time() - self.last_output_at >= quiet:
+                return True
+            await asyncio.sleep(0.5)
+        return False
+
+    async def terminate(self) -> None:
+        if not self.alive:
+            return
+        pgid = self.proc.pid  # ptyprocess runs the child in its own session/pgroup
+        for sig, wait in ((signal.SIGHUP, 1.5), (signal.SIGTERM, 1.5), (signal.SIGKILL, 1.0)):
+            try:
+                os.killpg(pgid, sig)
+            except ProcessLookupError:
+                break
+            t = time.time() + wait
+            while self.alive and time.time() < t:
+                await asyncio.sleep(0.1)
+            if not self.alive:
+                break
+
+
+def trigger_source_dirs(agent: dict) -> list[str]:
+    """Folders of agents whose triggers prompt this one, outside its own folder."""
+    home = os.path.realpath(agent.get("home_dir") or "")
+    dirs: list[str] = []
+    for t in db.list_triggers():
+        if t["target_id"] != agent["id"] or not t["enabled"]:
+            continue
+        src = db.get_agent(t["source_id"])
+        if not src or not src.get("home_dir"):
+            continue
+        d = os.path.realpath(src["home_dir"])
+        if d not in dirs and not (d + os.sep).startswith(home + os.sep):
+            dirs.append(d)
+    return dirs
+
+
+def clean_env() -> dict[str, str]:
+    """The backend's environment minus variables of an enclosing Claude Code session."""
+    return {
+        k: v for k, v in os.environ.items()
+        if k not in _STRIP_ENV and not k.startswith(_STRIP_PREFIXES) and not k.lower().startswith("npm_")
+    }
+
+
+class SessionManager:
+    def __init__(self) -> None:
+        self.sessions: dict[str, Session] = {}
+
+    def get(self, agent_id: str) -> Session | None:
+        return self.sessions.get(agent_id)
+
+    def is_running(self, agent_id: str) -> bool:
+        s = self.sessions.get(agent_id)
+        return bool(s and s.alive)
+
+    def start(self, agent: dict, cols: int = 120, rows: int = 32) -> Session:
+        existing = self.sessions.get(agent["id"])
+        if existing and existing.alive:
+            return existing
+        shell = os.environ.get("SHELL") or "/bin/zsh"
+        raw_command = (agent.get("command") or "claude").strip()
+        command = telemetry.wrap_command(raw_command, trigger_source_dirs(agent), agent.get("model"))
+        # Run the agent command inside an interactive login shell (so PATH and
+        # rc files apply); when it exits, fall back to a normal shell prompt.
+        script = f"{command}; exec {shlex.quote(shell)} -l -i"
+        env = clean_env()
+        env.update(
+            TERM="xterm-256color",
+            COLORTERM="truecolor",
+            AGENT_ID=agent["id"],
+            AGENT_NAME=agent["name"],
+            **telemetry.session_env(),
+        )
+        proc = PtyProcess.spawn(
+            [shell, "-l", "-i", "-c", script],
+            cwd=agent["home_dir"],
+            env=env,
+            dimensions=(rows, cols),
+        )
+        session = Session(agent_id=agent["id"], proc=proc, hooks=command != raw_command)
+        asyncio.get_running_loop().add_reader(proc.fd, session._on_readable)
+        self.sessions[agent["id"]] = session
+        return session
+
+    async def stop(self, agent_id: str) -> None:
+        s = self.sessions.get(agent_id)
+        if s:
+            await s.terminate()
+
+    async def remove(self, agent_id: str) -> None:
+        await self.stop(agent_id)
+        self.sessions.pop(agent_id, None)
+
+    async def stop_all(self) -> None:
+        await asyncio.gather(*(s.terminate() for s in self.sessions.values()))
+
+    def runtime(self, agent_id: str) -> dict:
+        s = self.sessions.get(agent_id)
+        if not s:
+            return {"status": "stopped", "started_at": None, "exit_code": None, "last_output_at": None}
+        return {
+            "status": s.status(),
+            "started_at": s.started_at,
+            "exit_code": s.exit_code,
+            "last_output_at": s.last_output_at,
+        }
+
+
+manager = SessionManager()
