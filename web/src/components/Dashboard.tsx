@@ -10,6 +10,8 @@ import {
   FolderAddOutlined,
   FolderOpenOutlined,
   InboxOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
   KeyOutlined,
   LogoutOutlined,
   PauseCircleOutlined,
@@ -103,6 +105,11 @@ export default function Dashboard({ user }: Props) {
   const [editing, setEditing] = useState<Agent | "new" | null>(null);
   const [editingProject, setEditingProject] = useState<Project | "new" | null>(null);
   const [offline, setOffline] = useState(false);
+  const [siderCollapsed, setSiderCollapsedState] = useState(() => localStorage.getItem("agents.sider") === "collapsed");
+  const setSiderCollapsed = (v: boolean) => {
+    setSiderCollapsedState(v);
+    localStorage.setItem("agents.sider", v ? "collapsed" : "open");
+  };
 
   const setView = (v: View) => {
     window.location.hash = v === "all" ? "" : v === "none" ? "none" : `p/${v}`;
@@ -217,6 +224,13 @@ export default function Dashboard({ user }: Props) {
     <Layout style={{ minHeight: "100%", background: "transparent" }}>
       <Layout.Header className="app-header">
         <Flex align="center" gap={10}>
+          <Tooltip title={siderCollapsed ? "Show sidebar" : "Hide sidebar"}>
+            <Button
+              type="text"
+              icon={siderCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              onClick={() => setSiderCollapsed(!siderCollapsed)}
+            />
+          </Tooltip>
           <div className="logo-mark"><CodeOutlined /></div>
           <span className="mono" style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em" }}>agents</span>
         </Flex>
@@ -254,7 +268,16 @@ export default function Dashboard({ user }: Props) {
       </Layout.Header>
 
       <Layout style={{ background: "transparent" }}>
-        <Layout.Sider width={260} breakpoint="lg" collapsedWidth={0} className="sider" theme="dark">
+        <Layout.Sider
+          width={260}
+          breakpoint="lg"
+          collapsedWidth={0}
+          collapsed={siderCollapsed}
+          onBreakpoint={(broken) => broken && setSiderCollapsedState(true)}
+          trigger={null}
+          className="sider"
+          theme="dark"
+        >
           <div style={{ padding: "14px 0" }}>
             <Menu
               mode="inline"

@@ -56,6 +56,10 @@ body {
   height: calc(100vh - 60px);
   overflow-y: auto;
 }
+.sider.ant-layout-sider-collapsed {
+  border-right: none;
+  overflow: hidden;
+}
 .sider .ant-menu {
   border-inline-end: none !important;
 }
