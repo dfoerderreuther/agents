@@ -39,6 +39,8 @@ const PORT = Number(process.env.AUTH_PORT || 8711);
 const db = new Database(resolve(root, "auth/auth.db"));
 db.pragma("journal_mode = WAL");
 
+export const COOKIE_PREFIX = "agents"; // backend/app/auth.py checks for <prefix>.session_token
+
 export const auth = betterAuth({
   database: db,
   baseURL: PUBLIC_URL,
@@ -61,7 +63,12 @@ export const auth = betterAuth({
     // The API backend validates every request here (cached). Throttling it would sign users out.
     customRules: { "/get-session": false },
   },
-  advanced: { ipAddress: { ipAddressHeaders: ["x-forwarded-for"] } },
+  advanced: {
+    ipAddress: { ipAddressHeaders: ["x-forwarded-for"] },
+    // Cookies are per host, not per port: an own prefix keeps this session apart from other
+    // better-auth apps on the same host (default prefix "better-auth").
+    cookiePrefix: COOKIE_PREFIX,
+  },
   hooks: {
     after: createAuthMiddleware(async (ctx) => {
       if (ctx.path === "/change-password" && ctx.context.returned && !(ctx.context.returned instanceof Error)) {

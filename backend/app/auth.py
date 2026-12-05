@@ -39,8 +39,13 @@ async def _fetch(cookie_header: str) -> dict | None:
     return user
 
 
+# auth/src/index.ts sets cookiePrefix "agents" (cookies are per host, not per port, so other
+# better-auth apps on the same host must not share the default name). Matches __Secure-agents.… too.
+SESSION_COOKIE = "agents.session_token"
+
+
 async def _lookup(cookie_header: str) -> dict | None:
-    if "better-auth.session_token" not in cookie_header:
+    if SESSION_COOKIE not in cookie_header:
         return None
     hit = _cache.get(cookie_header)
     if hit and hit[0] > time.monotonic():
