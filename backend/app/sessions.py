@@ -259,18 +259,24 @@ GREETING = "Start the conversation now, following your instructions: introduce y
 
 def with_intro(command: str, agent: dict) -> str:
     """A claude command with the agent's intro (system.md) appended to its system prompt and, with
-    greet, an opening message so the agent speaks first. Other commands are left alone."""
+    greet, an opening message so the agent speaks first: the standard greeting when there is an
+    intro, else the agent's prompt.md (instructions written as the prompt). Other commands are left alone."""
     intro = (agent.get("system") or "").strip()
+    prompt = (agent.get("prompt") or "").strip()
     try:
         argv = shlex.split(command)
     except ValueError:
         return command
-    if not intro or not argv or os.path.basename(argv[0]) != "claude" or "--append-system-prompt" in argv:
+    if not argv or os.path.basename(argv[0]) != "claude":
         return command
-    head, _, rest = command.strip().partition(" ")
-    out = " ".join(x for x in (head, f"--append-system-prompt {shlex.quote(intro)}", rest) if x)
+    out = command.strip()
+    if intro and "--append-system-prompt" not in argv:
+        head, _, rest = out.partition(" ")
+        out = " ".join(x for x in (head, f"--append-system-prompt {shlex.quote(intro)}", rest) if x)
     if agent.get("greet"):
-        out += f" {shlex.quote(GREETING)}"
+        opening = GREETING if intro else prompt
+        if opening:
+            out += f" {shlex.quote(opening)}"
     return out
 
 

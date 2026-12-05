@@ -336,9 +336,10 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             />
             {!headless && (
               <Flex align="center" gap={8} style={{ marginTop: 8 }}>
-                <Switch size="small" checked={!!form.greet} disabled={!(form.system ?? "").trim()} onChange={(v) => set("greet", v)} />
+                <Switch size="small" checked={!!form.greet} disabled={!(form.system ?? "").trim() && !(form.prompt ?? "").trim()} onChange={(v) => set("greet", v)} />
                 <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                  The agent starts the conversation (introduces itself and asks for what it needs)
+                  The agent starts the conversation when the session starts: it introduces itself and asks for what it
+                  needs (without an intro, the prompt is its first message)
                 </Typography.Text>
               </Flex>
             )}

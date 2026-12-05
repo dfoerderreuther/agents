@@ -262,8 +262,9 @@ async def create_node(
     prompt), shell_job (runs command once per trigger), shell_service (keeps running, e.g. a server).
     prompt: the node's prompt.md (what it does when run). system: for Claude agents the intro (system.md),
     added to Claude's system prompt: who the agent is, what it asks the user for and in which format, what
-    the result is and where it goes (e.g. a file in ./inbox/open). greet: a terminal Claude agent with an
-    intro opens the conversation itself. model: Claude alias (opus, sonnet, haiku) or
+    the result is and where it goes (e.g. a file in ./inbox/open). greet: a terminal Claude agent opens the
+    conversation itself when its session starts (with an intro: greets and asks; without: prompt.md is the
+    first message). model: Claude alias (opus, sonnet, haiku) or
     an OpenRouter model id (see list_openrouter_models). command: shell command / claude command line.
     workdir: subfolder of the project folder (created if missing); default the project folder.
     x, y: board position; default right of the existing nodes."""
