@@ -105,6 +105,25 @@ export interface FileEntry {
   mtime: number | null;
 }
 
+export interface GitChange {
+  path: string;
+  orig: string | null;
+  status: "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflict";
+  staged: boolean;
+}
+
+export type GitStatus =
+  | { repo: false }
+  | {
+      repo: true;
+      branch: string;
+      head: { hash: string; short: string; subject: string; author: string; time: number } | null;
+      upstream: string | null;
+      ahead: number | null;
+      behind: number | null;
+      changes: GitChange[];
+    };
+
 export interface FileContent {
   path: string;
   name: string;
@@ -216,6 +235,18 @@ export const api = {
   createFile: (project: string, path: string, dir: boolean) => request<FileEntry>("POST", `/api/projects/${project}/files`, { path, dir }),
   moveFile: (project: string, src: string, dst: string) => request<FileEntry>("POST", `/api/projects/${project}/files/move`, { src, dst }),
   deleteFile: (project: string, path: string) => request<void>("DELETE", `/api/projects/${project}/files?path=${encodeURIComponent(path)}`),
+  gitRepos: (project: string) => request<{ repos: string[] }>("GET", `/api/projects/${project}/git/repos`),
+  gitStatus: (project: string, repo: string) => request<GitStatus>("GET", `/api/projects/${project}/git/status?repo=${encodeURIComponent(repo)}`),
+  gitDiff: (project: string, repo: string, path: string) =>
+    request<{ path: string; diff: string; truncated: boolean }>(
+      "GET",
+      `/api/projects/${project}/git/diff?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(path)}`,
+    ),
+  gitCommit: (project: string, repo: string, message: string, paths: string[]) =>
+    request<GitStatus>("POST", `/api/projects/${project}/git/commit`, { repo, message, paths }),
+  gitRevert: (project: string, repo: string, paths: string[]) => request<GitStatus>("POST", `/api/projects/${project}/git/revert`, { repo, paths }),
+  gitPush: (project: string, repo: string) =>
+    request<{ output: string; status: GitStatus }>("POST", `/api/projects/${project}/git/push?repo=${encodeURIComponent(repo)}`),
   rawUrl: (project: string, path: string, download = false) =>
     `/api/projects/${project}/raw?path=${encodeURIComponent(path)}${download ? "&download=true" : ""}`,
   settings: () => request<Settings>("GET", "/api/settings"),
