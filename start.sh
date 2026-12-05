@@ -21,7 +21,9 @@ if [[ -n $busy ]]; then
   exit 1
 fi
 
-[[ -d node_modules && -d web/node_modules && -d auth/node_modules && -d backend/.venv ]] || npm run setup
+# Install when dependencies are missing or a manifest changed since the last install.
+stale() { local d=$1; [[ ! -f $d/node_modules/.package-lock.json ]] || [[ -n $(find "$d/package.json" "$d/package-lock.json" -newer "$d/node_modules/.package-lock.json" 2>/dev/null) ]]; }
+if stale . || stale web || stale auth || [[ ! -d backend/.venv ]]; then npm run setup; fi
 
 set -m  # own process group, so stop.sh can end every child at once
 nohup npm run dev > "$LOG" 2>&1 &
@@ -34,7 +36,7 @@ for _ in $(seq 1 60); do
     echo; echo "Failed to start. Last log lines:" >&2; tail -n 30 "$LOG" >&2
     rm -f "$PIDFILE"; exit 1
   fi
-  if curl -fsS -o /dev/null http://127.0.0.1:$WEB_PORT 2>/dev/null \
+  if curl -kfsS -o /dev/null $WEB_SCHEME://127.0.0.1:$WEB_PORT 2>/dev/null \
      && lsof -nP -iTCP:$AGENTS_API_PORT -sTCP:LISTEN -t >/dev/null 2>&1 \
      && lsof -nP -iTCP:$AUTH_PORT -sTCP:LISTEN -t >/dev/null 2>&1; then
     echo; echo "Running: $URL  (logs: $LOG)"; exit 0
@@ -45,7 +47,7 @@ echo
 missing=()
 lsof -nP -iTCP:$AUTH_PORT -sTCP:LISTEN -t >/dev/null 2>&1 || missing+=("auth :$AUTH_PORT")
 lsof -nP -iTCP:$AGENTS_API_PORT -sTCP:LISTEN -t >/dev/null 2>&1 || missing+=("backend :$AGENTS_API_PORT")
-curl -fsS -o /dev/null http://127.0.0.1:$WEB_PORT 2>/dev/null || missing+=("web :$WEB_PORT")
+curl -kfsS -o /dev/null $WEB_SCHEME://127.0.0.1:$WEB_PORT 2>/dev/null || missing+=("web :$WEB_PORT")
 echo "Not up after 60s: ${missing[*]}. Last log lines:" >&2
 tail -n 30 "$LOG" >&2
 ./stop.sh >/dev/null

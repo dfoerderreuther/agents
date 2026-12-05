@@ -13,7 +13,7 @@ import hmac
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, field_validator
 
-from . import apikeys, db, files, history, inbox, notify, store, telemetry, triggers
+from . import apikeys, db, files, git, history, inbox, notify, store, telemetry, triggers
 from .auth import require_user, ws_user
 from .config import FS_ROOT
 from .headless import PERMISSION_MODES, build_argv, headless
@@ -60,6 +60,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Agents", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(files.router)
+app.include_router(git.router)
 app.include_router(inbox.router)
 
 

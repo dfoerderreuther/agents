@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { App, Button, Flex, Input, Modal, Popconfirm, Switch, Tooltip, Typography } from "antd";
+import { App, Button, Flex, Input, Modal, Popconfirm, Segmented, Switch, Tooltip, Typography } from "antd";
 import {
   CaretDownFilled,
   CaretRightFilled,
@@ -16,6 +16,7 @@ import { Tree, type NodeApi, type NodeRendererProps, type TreeApi } from "react-
 import { api, type FileEntry, type Project } from "../lib/api";
 import FileViewer from "./FileViewer";
 import ErrorBoundary from "./ErrorBoundary";
+import { GitDiff, GitPanel } from "./GitPanel";
 
 interface Props {
   project: Project;
@@ -68,19 +69,25 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
   const [selected, setSelected] = useState<FNode | null>(null);
   const [open, setOpen] = useState<string | null>(initialPath ?? null); // file shown in the viewer
   const [showHidden, setShowHidden] = useState(false);
+  const [tab, setTab] = useState<"files" | "git">("files");
+  const [diffOf, setDiffOf] = useState<string | null>(null); // file whose diff the git tab shows
+  const [repo, setRepo] = useState(""); // git repository folder inside the project
   const [creating, setCreating] = useState<{ dir: boolean; parent: string } | null>(null);
   const [newName, setNewName] = useState("");
   const dirty = useRef(false);
   const tree = useRef<TreeApi<FNode>>(null);
-  const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 300, h: 400 });
-
-  useEffect(() => {
-    const el = box.current;
+  // Callback ref: the modal mounts its body after the first effect pass, so a
+  // plain ref + useEffect never sees the element and the tree keeps its default size.
+  const observer = useRef<ResizeObserver | null>(null);
+  const box = useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect();
+    observer.current = null;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
-    ro.observe(el);
-    return () => ro.disconnect();
+    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    observer.current = new ResizeObserver(measure);
+    observer.current.observe(el);
+    measure();
   }, []);
 
   const load = useCallback(
@@ -211,6 +218,18 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
     <>
       <div className={onClose ? "fb" : "fb fb-inline"}>
         <div className="fb-side">
+          <Segmented
+            className="fb-tabs"
+            block
+            size="small"
+            value={tab}
+            onChange={(v) => setTab(v as "files" | "git")}
+            options={[{ label: "Files", value: "files" }, { label: "Git", value: "git" }]}
+          />
+          {tab === "git" ? (
+            <GitPanel project={project.id} repo={repo} onRepo={setRepo} active={diffOf} onShow={setDiffOf} />
+          ) : (
+          <>
           <Flex align="center" gap={2} className="fb-toolbar">
             <Tooltip title={`New file in ${targetDir || "project folder"}`}>
               <Button size="small" type="text" icon={<FileAddOutlined />} onClick={() => { setNewName(""); setCreating({ dir: false, parent: targetDir }); }} />
@@ -266,9 +285,25 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
               {Node}
             </Tree>
           </div>
+          </>
+          )}
         </div>
         <div className="fb-main">
-          {open ? (
+          {tab === "git" ? (
+            diffOf ? (
+              <GitDiff
+                key={`${repo}:${diffOf}`}
+                project={project.id}
+                repo={repo}
+                path={diffOf}
+                onOpen={(p) => guard(() => { setOpen(repo ? `${repo}/${p}` : p); setTab("files"); })}
+              />
+            ) : (
+              <div className="fb-empty">
+                <Typography.Text type="secondary">Select a changed file to see its diff.</Typography.Text>
+              </div>
+            )
+          ) : open ? (
             <ErrorBoundary key={open}>
               <FileViewer project={project.id} path={open} onDirty={(v) => { dirty.current = v; }} />
             </ErrorBoundary>
