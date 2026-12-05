@@ -414,6 +414,15 @@ async def fire_trigger(trigger: str, project: str | None = None) -> str:
 
 
 @server.tool()
+async def auto_layout(project: str) -> str:
+    """Arrange the project's board neatly: left to right along the triggers, nodes stay in their groups and
+    groups are resized to fit. Call it once after adding, connecting or removing nodes and triggers."""
+    p = await _project(project)
+    r = await _call("POST", f"/api/projects/{p['id']}/layout", {})
+    return f"Arranged {r['nodes']} nodes" + (f" in {r['groups']} groups" if r["groups"] else "")
+
+
+@server.tool()
 async def stop_node(node: str, project: str | None = None) -> str:
     """Stop a node's session (terminal agents, shells) or cancel its current run (headless, OpenRouter)."""
     n = await _node(node, project)

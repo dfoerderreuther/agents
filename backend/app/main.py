@@ -819,6 +819,21 @@ async def list_groups(_: dict = Depends(require_user)):
     return store.list_groups()
 
 
+class LayoutIn(BaseModel):
+    # node id -> [width, height] as measured on the board (optional; defaults otherwise)
+    sizes: dict[str, tuple[float, float]] = Field(default_factory=dict, max_length=2000)
+
+
+@app.post("/api/projects/{project_id}/layout")
+async def auto_layout(project_id: str, body: LayoutIn | None = None, _: dict = Depends(require_user)):
+    """Arrange the board: layered along the triggers, nodes stay in their groups."""
+    sizes = {k: (min(max(w, 40), 2000), min(max(h, 30), 2000)) for k, (w, h) in (body.sizes if body else {}).items()}
+    try:
+        return store.auto_layout(project_id, sizes)
+    except store.StoreError as e:
+        raise HTTPException(404, str(e))
+
+
 @app.post("/api/groups", status_code=201)
 async def create_group(body: GroupCreate, _: dict = Depends(require_user)):
     data = body.model_dump()

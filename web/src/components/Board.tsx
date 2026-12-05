@@ -24,6 +24,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { App, Button, Flex, Form, Input, Modal, Popconfirm, Progress, Tooltip } from "antd";
 import {
+  ApartmentOutlined,
   BorderOutlined,
   ClockCircleFilled,
   DeleteOutlined,
@@ -345,6 +346,25 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
   const [nodes, setNodes, onNodesChange] = useNodesState<BoardNode>([]);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [editingGroup, setEditingGroup] = useState<BoardGroup | null>(null);
+  const [arranging, setArranging] = useState(false);
+  async function autoLayout() {
+    if (scope.kind !== "project") return;
+    setArranging(true);
+    try {
+      // measured sizes make the spacing exact; the server has defaults for the rest
+      const sizes: Record<string, [number, number]> = {};
+      for (const n of rf.getNodes()) {
+        if (n.type !== "box" && n.measured?.width && n.measured?.height) sizes[n.id] = [Math.round(n.measured.width), Math.round(n.measured.height)];
+      }
+      await api.autoLayout(scope.id, sizes);
+      onChanged();
+      setTimeout(() => rf.fitView({ padding: 0.2, maxZoom: 1.1, duration: 400 }), 400);
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {
+      setArranging(false);
+    }
+  }
   // Group membership changed locally but not yet confirmed by a refresh: node id -> group id | null.
   const pending = useRef(new Map<string, string | null>());
   // Last position seen from the server per node: a change there (board.yaml edited on disk,
@@ -408,13 +428,18 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
       const prevById = new Map(prev.map((n) => [n.id, n]));
       const boxNodes: BoxNode[] = visibleGroups.map((g) => {
         const old = prevById.get(g.id);
+        // a frame moved or resized elsewhere (auto layout, another browser) follows the server
+        const key = `${g.x},${g.y},${g.width},${g.height}`;
+        const moved = serverPos.current.has(g.id) && serverPos.current.get(g.id) !== key;
+        serverPos.current.set(g.id, key);
+        const keep = old && !moved;
         return {
           ...old, // keep React Flow's internal fields (measured, dragging, resizing)
           id: g.id,
           type: "box",
-          position: old?.position ?? { x: g.x, y: g.y },
-          width: old?.width ?? g.width,
-          height: old?.height ?? g.height,
+          position: keep ? old.position : { x: g.x, y: g.y },
+          width: keep ? old.width ?? g.width : g.width,
+          height: keep ? old.height ?? g.height : g.height,
           dragHandle: ".box-label",
           className: "board-box",
           zIndex: 0,
@@ -712,7 +737,12 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#2a3040" />
         {scope.kind === "project" && (
           <Panel position="top-left">
-            <Button size="small" icon={<BorderOutlined />} onClick={addGroup}>Group</Button>
+            <Flex gap={6}>
+              <Button size="small" icon={<BorderOutlined />} onClick={addGroup}>Group</Button>
+              <Tooltip title="Arrange the board along the triggers; nodes stay in their groups">
+                <Button size="small" icon={<ApartmentOutlined />} loading={arranging} onClick={autoLayout}>Auto layout</Button>
+              </Tooltip>
+            </Flex>
           </Panel>
         )}
         <Controls showInteractive={false} />

@@ -388,6 +388,8 @@ export const api = {
   projects: () => request<Project[]>("GET", "/api/projects"),
   createProject: (data: ProjectInput & { kickstart?: { type: string; params: Record<string, string> } }) =>
     request<Project>("POST", "/api/projects", data),
+  autoLayout: (projectId: string, sizes: Record<string, [number, number]> = {}) =>
+    request<{ nodes: number; groups: number }>("POST", `/api/projects/${projectId}/layout`, { sizes }),
   kickstarts: () => request<{ kickstarts: Kickstart[] }>("GET", "/api/kickstarts"),
   updateProject: (id: string, data: ProjectUpdate) => request<Project>("PATCH", `/api/projects/${id}`, data),
   removeProject: (id: string) => request<void>("DELETE", `/api/projects/${id}`),

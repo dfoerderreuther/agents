@@ -104,7 +104,7 @@ def task(kind: str, params: dict, project: dict) -> tuple[str, str]:
    - triggers for the loop: after developer → build (or test if there is no build step); after build → test.
      Only connect what makes sense for this project.
    Use the project's own documented commands (npm scripts, make targets, ...); don't invent scripts. Name
-   nodes in lower case as above.
+   nodes in lower case as above. When everything is created, call auto_layout.
 
 3. Finish with a short summary: what the project is, the nodes and triggers you created, and what to do first
    (e.g. run install, then start run, and where the app will be reachable)."""

@@ -269,7 +269,7 @@ can read the project and change the configuration through the API, but not edit 
 commands. One conversation per user and project; **+** starts a new one. Needs the claude login.
 
 The MCP server (`backend/app/mcp_server.py`, stdio) has tools to list and read projects, create,
-change, delete and run nodes and triggers, fire triggers, read history and transcripts, preview
+change, delete and run nodes and triggers, auto layout the board, fire triggers, read history and transcripts, preview
 trigger prompts and list OpenRouter models. It calls the backend's own API with the token in
 `backend/.runtime/mcp-token` (created at start, mode 600, accepted only from 127.0.0.1) and acts as
 a regular user (no settings, no users). To use it from your own Claude Code on the same machine:
@@ -277,6 +277,13 @@ a regular user (no settings, no users). To use it from your own Claude Code on t
 ```bash
 claude mcp add agents -e PYTHONPATH=$PWD/backend -- $PWD/backend/.venv/bin/python -m app.mcp_server
 ```
+
+### Auto layout
+
+**Auto layout** (top left of the board) arranges a project's board left to right along the triggers:
+chains in straight rows, branches side by side, separate flows stacked, unconnected nodes in a grid below.
+Nodes stay in their groups; each group is laid out on its own and resized to fit. The assistant calls
+the same thing (MCP tool `auto_layout`) after it adds or connects nodes. Code: `backend/app/layout.py`.
 
 ### Project kick start
 
@@ -428,6 +435,7 @@ backend/   FastAPI app (app/):
              headless.py    claude -p runs           scheduler.py  cron + prompt queue
              assistant.py   chat panel (claude -p)   mcp_server.py MCP tools for the configuration
              kickstart.py   project kick starts (GitHub clone + setup task)
+             layout.py      board auto layout (layered, groups kept)
              triggers.py    after / watch / inbox    notify.py     ntfy, login check
              telemetry.py   --settings for agents    auth.py       session check against auth service
              statusline_hook.py, event_hook.py       hook commands run inside agent sessions

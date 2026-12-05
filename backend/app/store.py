@@ -633,6 +633,34 @@ def set_claude_session(node_id: str, session: str | None) -> None:
             p["_nodes"][node_id]["claude_session"] = session
 
 
+# --- auto layout -----------------------------------------------------------------------
+def auto_layout(project_id: str, sizes: dict[str, tuple[float, float]] | None = None) -> dict:
+    """Arrange the project's board (app/layout.py); nodes stay in their groups, groups are resized to fit.
+    sizes: node id -> (width, height) as measured by the board, where known."""
+    from .layout import layout
+
+    p = _projects.get(project_id)
+    if not p:
+        raise StoreError("Project not found")
+    nodes = [{"id": n["id"], "kind": n["kind"], "group_id": n.get("group_id"), "source_id": n.get("source_id"),
+              "target_ids": n.get("target_ids") or []}
+             for n in sorted(p["_nodes"].values(), key=lambda n: (n.get("position", 10_000), n["name"].lower()))]
+    node_pos, group_box = layout(nodes, p["_board"]["groups"], sizes)
+    board = p["_board"]
+    for n in p["_nodes"].values():
+        if n["id"] in node_pos:
+            entry = board["nodes"].setdefault(n["slug"], {})
+            entry["x"], entry["y"] = node_pos[n["id"]]
+            if n.get("group_id") not in group_box:
+                entry.pop("group", None)  # group without frame on the board: placed loose
+    for g in board["groups"]:
+        if g["id"] in group_box:
+            g["x"], g["y"], g["width"], g["height"] = group_box[g["id"]]
+    _save_board(p)
+    _reload(project_id)
+    return {"nodes": len(node_pos), "groups": len(group_box)}
+
+
 # --- board groups ----------------------------------------------------------------------
 def list_groups() -> list[dict]:
     return [g | {"project_id": p["id"]} for p in _projects.values() for g in p["_board"]["groups"]]
