@@ -19,20 +19,26 @@ export interface Transcript {
   session: string | null;
 }
 
+/** A runnable node: an agent (Claude) or a shell. Configured in <project>/.agentsproject/<slug>/. */
 export interface Agent {
   id: string;
+  /** Folder name in .agentsproject, derived from the name ("My Ägent" -> my-aegent). */
+  slug: string;
+  kind: "agent" | "shell";
   name: string;
   color: string;
+  /** Working folder relative to the project folder ("." = the project folder). */
+  workdir: string;
   home_dir: string;
   command: string;
   autostart: boolean;
   collapsed: boolean;
-  cron_enabled: boolean;
-  cron_expr: string | null;
-  cron_prompt: string | null;
+  /** prompt.md: the default prompt (Run button, triggers without their own prompt). */
+  prompt: string;
+  /** Shells: a service keeps running (dev server); a job runs its command and finishes. */
+  run: "service" | "job" | null;
   position: number;
-  created_at: number;
-  project_id: string | null;
+  project_id: string;
   board_x: number | null;
   board_y: number | null;
   /** Board group; board_x/board_y are relative to the group while set. */
@@ -64,15 +70,52 @@ export interface Agent {
   } | null;
 }
 
+export type TriggerWhen = "after" | "schedule" | "watch" | "inbox";
+
+/** A trigger node: when something happens, prompt (or start) its target nodes. */
 export interface Trigger {
   id: string;
-  source_id: string;
-  target_id: string;
+  slug: string;
+  kind: "trigger";
+  name: string;
+  color: string;
+  project_id: string;
+  when: TriggerWhen;
+  /** "after": the node whose finishing fires the trigger. */
+  source_id: string | null;
+  target_ids: string[];
+  /** after/inbox: optional file filter; watch: files to watch (relative to the project folder). */
   pattern: string;
+  cron: string;
+  /** prompt.md; empty: the target's own prompt. */
   prompt: string;
   enabled: boolean;
-  created_at: number;
+  board_x: number | null;
+  board_y: number | null;
+  group_id: string | null;
   last_fired: { at: number; file: string | null; result: string } | null;
+  next_run: number | null;
+}
+
+/** One run of a node: started at, by what, how long (seconds; null = nothing ran / still running), how it ended (null = running). */
+export interface HistoryEntry {
+  at: number;
+  source: string;
+  duration: number | null;
+  end: string | null;
+}
+
+export interface InboxItem {
+  name: string;
+  /** Relative to the project folder. */
+  path: string;
+  mtime: number;
+  size: number;
+}
+
+export interface InboxConfig {
+  folder: string;
+  actions: { name: string; folder: string }[];
 }
 
 export interface NtfySettings {
@@ -86,12 +129,24 @@ export interface NtfySettings {
   public_url: string;
   login_check: boolean;
   login_remind_h: number;
+  notify_inbox: boolean;
+}
+
+/** A stored API key: the key itself never leaves the server. */
+export interface ApiKey {
+  id: string;
+  name: string;
+  hint: string;
+  created_at: number;
+  updated_at: number | null;
+  default: boolean;
 }
 
 export interface Settings {
   ntfy: NtfySettings;
   login: { logged_in: boolean | null; checked_at: number | null; detail: string | null; error: string | null; reminded_at: number | null };
   last_send: { at: number | null; ok: boolean | null; error: string | null };
+  openrouter_keys: ApiKey[];
 }
 
 export type SettingsInput = Partial<Omit<NtfySettings, "token_set">> & { token?: string | null };
@@ -139,14 +194,18 @@ export interface BoardGroup {
   id: string;
   name: string;
   color: string;
-  project_id: string | null;
+  project_id: string;
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-export type TriggerInput = Pick<Trigger, "source_id" | "target_id" | "pattern" | "prompt" | "enabled">;
+export type TriggerInput = Pick<Trigger, "name" | "when" | "source_id" | "target_ids" | "pattern" | "cron" | "prompt" | "enabled"> & {
+  project_id: string;
+  board_x?: number;
+  board_y?: number;
+};
 
 export interface UsageWindow {
   used_percentage: number;
@@ -163,9 +222,9 @@ export interface Usage {
 
 export type AgentInput = Pick<
   Agent,
-  "name" | "color" | "home_dir" | "command" | "autostart" | "cron_enabled" | "cron_expr" | "cron_prompt" | "project_id"
+  "name" | "color" | "home_dir" | "command" | "autostart" | "prompt" | "run" | "project_id"
   | "mode" | "permission_mode" | "allowed_tools" | "keep_conversation" | "model" | "notify_input"
-> & { create_home?: boolean };
+> & { create_home?: boolean; board_x?: number; board_y?: number };
 
 export interface Project {
   id: string;
@@ -174,12 +233,16 @@ export interface Project {
   folder: string;
   description: string | null;
   position: number;
-  created_at: number;
-  /** Paused: schedules, triggers and autostart of its agents are off. */
+  /** Paused: schedules, triggers and autostart of its nodes are off. */
   paused: boolean;
+  inbox: InboxConfig;
+  inbox_count: number;
+  /** Configuration problem (e.g. invalid YAML in .agentsproject, missing folder). */
+  error: string | null;
 }
 
 export type ProjectInput = Pick<Project, "name" | "color" | "folder" | "description"> & { create_folder?: boolean };
+export type ProjectUpdate = Partial<Pick<Project, "name" | "color" | "description" | "paused" | "inbox">>;
 
 export interface FsListing {
   path: string;
@@ -220,7 +283,7 @@ export const api = {
   me: () => request<{ fs_root: string; shell: string }>("GET", "/api/me"),
   agents: () => request<Agent[]>("GET", "/api/agents"),
   create: (data: AgentInput) => request<Agent>("POST", "/api/agents", data),
-  update: (id: string, data: Partial<AgentInput> & { collapsed?: boolean; board_x?: number; board_y?: number; group_id?: string | null }) =>
+  update: (id: string, data: Partial<Omit<AgentInput, "project_id">> & { collapsed?: boolean; board_x?: number; board_y?: number; group_id?: string | null }) =>
     request<Agent>("PATCH", `/api/agents/${id}`, data),
   remove: (id: string) => request<void>("DELETE", `/api/agents/${id}`),
   start: (id: string) => request<Agent>("POST", `/api/agents/${id}/start`),
@@ -253,6 +316,10 @@ export const api = {
   saveSettings: (data: SettingsInput) => request<Settings>("PUT", "/api/settings", data),
   testNtfy: () => request<Settings>("POST", "/api/settings/test-ntfy"),
   checkLogin: () => request<Settings>("POST", "/api/settings/check-login"),
+  addOpenRouterKey: (name: string, key: string) => request<Settings>("POST", "/api/settings/openrouter-keys", { name, key }),
+  updateOpenRouterKey: (id: string, data: { name?: string; key?: string; default?: boolean }) =>
+    request<Settings>("PATCH", `/api/settings/openrouter-keys/${id}`, data),
+  removeOpenRouterKey: (id: string) => request<Settings>("DELETE", `/api/settings/openrouter-keys/${id}`),
   transcript: (id: string, after = 0) => request<Transcript>("GET", `/api/agents/${id}/transcript?after=${after}`),
   cancel: (id: string) => request<{ ok: boolean }>("POST", `/api/agents/${id}/cancel`),
   newConversation: (id: string) => request<{ ok: boolean }>("POST", `/api/agents/${id}/new-conversation`),
@@ -260,15 +327,23 @@ export const api = {
   usage: () => request<Usage>("GET", "/api/usage"),
   triggers: () => request<Trigger[]>("GET", "/api/triggers"),
   createTrigger: (data: TriggerInput) => request<Trigger>("POST", "/api/triggers", data),
-  updateTrigger: (id: string, data: Partial<TriggerInput>) => request<Trigger>("PATCH", `/api/triggers/${id}`, data),
+  updateTrigger: (id: string, data: Partial<Omit<TriggerInput, "project_id">> & { group_id?: string | null }) =>
+    request<Trigger>("PATCH", `/api/triggers/${id}`, data),
   removeTrigger: (id: string) => request<void>("DELETE", `/api/triggers/${id}`),
+  projectHistory: (project: string, limit = 300) =>
+    request<{ entries: (HistoryEntry & { node_id: string })[] }>("GET", `/api/projects/${project}/history?limit=${limit}`),
+  nodeHistory: (id: string, limit = 100) => request<{ entries: HistoryEntry[] }>("GET", `/api/nodes/${id}/history?limit=${limit}`),
+  fireTrigger: (id: string) => request<Trigger>("POST", `/api/triggers/${id}/fire`),
+  inbox: (project: string) => request<InboxConfig & { items: InboxItem[] }>("GET", `/api/projects/${project}/inbox`),
+  inboxAction: (project: string, path: string, action: string) =>
+    request<{ path: string; action: string }>("POST", `/api/projects/${project}/inbox/action`, { path, action }),
   groups: () => request<BoardGroup[]>("GET", "/api/groups"),
   createGroup: (data: Omit<BoardGroup, "id">) => request<BoardGroup>("POST", "/api/groups", data),
   updateGroup: (id: string, data: Partial<Omit<BoardGroup, "id" | "project_id">>) => request<BoardGroup>("PATCH", `/api/groups/${id}`, data),
   removeGroup: (id: string) => request<void>("DELETE", `/api/groups/${id}`),
   projects: () => request<Project[]>("GET", "/api/projects"),
   createProject: (data: ProjectInput) => request<Project>("POST", "/api/projects", data),
-  updateProject: (id: string, data: Partial<ProjectInput> & { paused?: boolean }) => request<Project>("PATCH", `/api/projects/${id}`, data),
+  updateProject: (id: string, data: ProjectUpdate) => request<Project>("PATCH", `/api/projects/${id}`, data),
   removeProject: (id: string) => request<void>("DELETE", `/api/projects/${id}`),
   fsList: (path?: string, base?: string) => {
     const q = new URLSearchParams();

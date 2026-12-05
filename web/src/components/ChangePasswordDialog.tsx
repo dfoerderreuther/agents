@@ -15,7 +15,7 @@ interface Values {
   repeat: string;
 }
 
-export default function ChangePasswordDialog({ forced, onClose, onDone }: Props) {
+function usePasswordForm(onDone: () => void) {
   const [form] = Form.useForm<Values>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,8 +26,53 @@ export default function ChangePasswordDialog({ forced, onClose, onDone }: Props)
     const res = await authClient.changePassword({ currentPassword: v.current, newPassword: v.next, revokeOtherSessions: true });
     setBusy(false);
     if (res.error) return setError(res.error.message ?? "Could not change the password");
+    form.resetFields();
     onDone();
   }
+  return { form, busy, error, submit };
+}
+
+function PasswordFields({ form, error, submit, autoFocus }: ReturnType<typeof usePasswordForm> & { autoFocus?: boolean }) {
+  return (
+      <Form form={form} layout="vertical" requiredMark={false} onFinish={submit} style={{ marginTop: 12 }}>
+        <Form.Item name="current" label="Current password" rules={[{ required: true, message: "Enter your current password" }]}>
+          <Input.Password autoComplete="current-password" autoFocus={autoFocus} />
+        </Form.Item>
+        <Form.Item name="next" label="New password" rules={[{ required: true, min: 8, message: "At least 8 characters" }]}>
+          <Input.Password autoComplete="new-password" />
+        </Form.Item>
+        <Form.Item
+          name="repeat"
+          label="Repeat new password"
+          dependencies={["next"]}
+          rules={[
+            { required: true, message: "Repeat the new password" },
+            ({ getFieldValue }) => ({
+              validator: (_, v) => (!v || v === getFieldValue("next") ? Promise.resolve() : Promise.reject(new Error("Passwords don't match"))),
+            }),
+          ]}
+        >
+          <Input.Password autoComplete="new-password" />
+        </Form.Item>
+        {error && <Alert type="error" showIcon title={error} />}
+      </Form>
+  );
+}
+
+/** The change-password form on its own (settings page). */
+export function PasswordForm({ onDone }: { onDone: () => void }) {
+  const f = usePasswordForm(onDone);
+  return (
+    <>
+      <PasswordFields {...f} />
+      <Button type="primary" loading={f.busy} onClick={() => f.form.submit()}>Change password</Button>
+    </>
+  );
+}
+
+export default function ChangePasswordDialog({ forced, onClose, onDone }: Props) {
+  const f = usePasswordForm(onDone);
+  const { form, busy } = f;
 
   return (
     <Modal
@@ -50,28 +95,7 @@ export default function ChangePasswordDialog({ forced, onClose, onDone }: Props)
           You signed in with a default or temporary password. Choose your own before continuing.
         </Typography.Paragraph>
       )}
-      <Form form={form} layout="vertical" requiredMark={false} onFinish={submit} style={{ marginTop: 12 }}>
-        <Form.Item name="current" label="Current password" rules={[{ required: true, message: "Enter your current password" }]}>
-          <Input.Password autoComplete="current-password" autoFocus />
-        </Form.Item>
-        <Form.Item name="next" label="New password" rules={[{ required: true, min: 8, message: "At least 8 characters" }]}>
-          <Input.Password autoComplete="new-password" />
-        </Form.Item>
-        <Form.Item
-          name="repeat"
-          label="Repeat new password"
-          dependencies={["next"]}
-          rules={[
-            { required: true, message: "Repeat the new password" },
-            ({ getFieldValue }) => ({
-              validator: (_, v) => (!v || v === getFieldValue("next") ? Promise.resolve() : Promise.reject(new Error("Passwords don't match"))),
-            }),
-          ]}
-        >
-          <Input.Password autoComplete="new-password" />
-        </Form.Item>
-        {error && <Alert type="error" showIcon title={error} />}
-      </Form>
+      <PasswordFields {...f} autoFocus />
     </Modal>
   );
 }

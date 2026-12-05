@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import db
+from . import store
 from .auth import require_user
 
 router = APIRouter(prefix="/api/projects/{project_id}", dependencies=[Depends(require_user)])
@@ -23,7 +23,7 @@ MAX_ENTRIES = 5000
 
 
 def _root(project_id: str) -> Path:
-    project = db.get_project(project_id)
+    project = store.get_project(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
     root = Path(project["folder"]).resolve()

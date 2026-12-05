@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import db
+from . import history, store
 from .config import ROOT
 from .sessions import clean_env, trigger_source_dirs
 
@@ -214,6 +214,7 @@ class Runner:
         except Exception as e:  # spawn failure etc.
             log.exception("headless run for %s failed", agent["name"])
             self.add("error", text=f"{type(e).__name__}: {e}")
+            history.end(agent["id"], f"failed: {e}")
             return f"failed: {e}"
         finally:
             self.proc = None
@@ -234,7 +235,8 @@ class Runner:
             _tasks.add(task)
             task.add_done_callback(_tasks.discard)
         if keep and session_id and session_id != agent.get("claude_session"):
-            db.update_agent(agent["id"], {"claude_session": session_id})
+            store.set_claude_session(agent["id"], session_id)
+        history.end(agent["id"], "finished" if result == "sent" else result)
         await triggers.on_turn_end(agent["id"])
         return result
 

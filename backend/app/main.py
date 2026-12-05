@@ -13,11 +13,11 @@ import hmac
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, field_validator
 
-from . import db, files, git, notify, telemetry, triggers
+from . import apikeys, db, files, git, history, inbox, notify, store, telemetry, triggers
 from .auth import require_user, ws_user
 from .config import FS_ROOT
 from .headless import PERMISSION_MODES, build_argv, headless
-from .scheduler import last_runs, next_run, remove_job, run_prompt, scheduler, sync_job, validate_cron
+from .scheduler import last_runs, next_run, run_prompt, scheduler, sync_schedules, validate_cron
 from .sessions import manager
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -27,23 +27,32 @@ HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _background: set[asyncio.Task] = set()
 
 
+async def _poll_store() -> None:
+    """Pick up configuration edited outside the app (editor, git pull, ...)."""
+    while True:
+        await asyncio.sleep(2.0)
+        try:
+            store.poll()
+        except Exception:
+            log.exception("store poll")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init()
+    store.init()
+    store.on_change(sync_schedules)
     telemetry.write_settings()
     scheduler.start()
-    for agent in db.list_agents():
-        try:
-            sync_job(agent)
-        except ValueError as e:
-            log.warning("invalid cron for %s: %s", agent["name"], e)
-        if agent["autostart"] and agent["mode"] != "headless" and not db.project_paused(agent) and Path(agent["home_dir"]).is_dir():
-            manager.start(agent)
-    monitor = asyncio.create_task(triggers.idle_monitor())
-    notifier = asyncio.create_task(notify.monitor())
+    sync_schedules()
+    for node in store.list_agents():
+        if node["autostart"] and node["mode"] != "headless" and not store.project_paused(node) and Path(node["home_dir"]).is_dir():
+            history.expect(node["id"], "autostart")
+            manager.start(node)
+    tasks = [asyncio.create_task(c) for c in (triggers.watch_monitor(), notify.monitor(), inbox.monitor(), _poll_store())]
     yield
-    monitor.cancel()
-    notifier.cancel()
+    for t in tasks:
+        t.cancel()
     scheduler.shutdown(wait=False)
     await headless.cancel_all()
     await manager.stop_all()
@@ -52,6 +61,13 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Agents", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(files.router)
 app.include_router(git.router)
+app.include_router(inbox.router)
+
+
+@app.exception_handler(store.StoreError)
+async def _store_error(_: Request, exc: store.StoreError):
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
 # --- helpers -----------------------------------------------------------------
@@ -62,153 +78,185 @@ def inside_root(path: str) -> Path:
     return p
 
 
-def serialize(agent: dict) -> dict:
-    return agent | {
-        "runtime": headless.runtime(agent["id"]) if agent["mode"] == "headless" else manager.runtime(agent["id"]),
-        "next_run": next_run(agent["id"]),
-        "last_run": last_runs.get(agent["id"]),
-        "telemetry": telemetry.for_agent(agent["id"]),
+def _next_scheduled(node_id: str) -> float | None:
+    times = [next_run(t["id"]) for t in store.list_triggers() if t["when"] == "schedule" and node_id in t["target_ids"]]
+    times = [t for t in times if t]
+    return min(times) if times else None
+
+
+def serialize(node: dict) -> dict:
+    return node | {
+        "runtime": headless.runtime(node["id"]) if node["mode"] == "headless" else manager.runtime(node["id"]),
+        "next_run": _next_scheduled(node["id"]),
+        "last_run": last_runs.get(node["id"]),
+        "telemetry": telemetry.for_agent(node["id"]),
     }
 
 
-def get_or_404(agent_id: str) -> dict:
-    agent = db.get_agent(agent_id)
-    if not agent:
-        raise HTTPException(404, "Agent not found")
-    return agent
+def get_or_404(node_id: str) -> dict:
+    node = store.get_agent(node_id)
+    if not node:
+        raise HTTPException(404, "Node not found")
+    return node
+
+
+def _color(v):
+    if v is not None and not HEX_COLOR.match(v):
+        raise ValueError("color must be #rrggbb")
+    return v
 
 
 # --- models ------------------------------------------------------------------
-class AgentBase(BaseModel):
+NAME = Field(min_length=1, max_length=60)
+MODEL = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9._\[\]-]*$")
+PROMPT = Field(default=None, max_length=50000)
+
+
+class NodeBase(BaseModel):
     @field_validator("color", check_fields=False)
     @classmethod
-    def _color(cls, v):
-        if v is not None and not HEX_COLOR.match(v):
-            raise ValueError("color must be #rrggbb")
-        return v
+    def _c(cls, v):
+        return _color(v)
 
     @field_validator("command", check_fields=False)
     @classmethod
     def _command(cls, v):
-        # Empty is allowed: a shell agent without a startup command is just a shell.
+        # Empty is allowed: a shell service without a startup command is just a shell.
         if v is not None and "\n" in v:
             raise ValueError("command must be a single line")
         return v.strip() if v is not None else v
 
-    @field_validator("cron_expr", check_fields=False)
+    @field_validator("name", check_fields=False)
     @classmethod
-    def _cron(cls, v):
-        if v:
-            try:
-                validate_cron(v)
-            except ValueError as e:
-                raise ValueError(f"invalid cron expression: {e}")
-        return v or None
+    def _name(cls, v):
+        if v is not None and not store.slugify(v).strip("-"):
+            raise ValueError("name needs at least one letter or digit")
+        return v.strip() if v is not None else v
 
 
-class AgentCreate(AgentBase):
-    name: str = Field(min_length=1, max_length=60)
+class AgentCreate(NodeBase):
+    name: str = NAME
     color: str = "#7c9cff"
-    home_dir: str
+    project_id: str
+    home_dir: str | None = None  # the project folder (default) or a folder inside it
+    create_home: bool = False
     command: str = "claude"
     autostart: bool = False
-    cron_enabled: bool = False
-    cron_expr: str | None = None
-    cron_prompt: str | None = Field(default=None, max_length=20000)
-    project_id: str | None = None
-    create_home: bool = False
     mode: Literal["terminal", "headless", "shell"] = "terminal"
+    run: Literal["service", "job"] = "service"  # shell nodes
+    prompt: str | None = PROMPT
     permission_mode: Literal[PERMISSION_MODES] = "acceptEdits"
     allowed_tools: str | None = Field(default=None, max_length=2000)
     keep_conversation: bool = True
     notify_input: Literal["auto", "on", "off"] = "auto"
-    model: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9._\[\]-]*$")
+    model: str | None = MODEL
+    board_x: float | None = None
+    board_y: float | None = None
 
 
-class AgentUpdate(AgentBase):
+class AgentUpdate(NodeBase):
     name: str | None = Field(default=None, min_length=1, max_length=60)
     color: str | None = None
     home_dir: str | None = None
+    create_home: bool = False
     command: str | None = None
     autostart: bool | None = None
     collapsed: bool | None = None
     board_x: float | None = None
     board_y: float | None = None
     group_id: str | None = None
-    cron_enabled: bool | None = None
-    cron_expr: str | None = None
-    cron_prompt: str | None = Field(default=None, max_length=20000)
-    project_id: str | None = None
-    create_home: bool = False
     mode: Literal["terminal", "headless", "shell"] | None = None
+    run: Literal["service", "job"] | None = None
+    prompt: str | None = PROMPT
     permission_mode: Literal[PERMISSION_MODES] | None = None
     allowed_tools: str | None = Field(default=None, max_length=2000)
     keep_conversation: bool | None = None
     notify_input: Literal["auto", "on", "off"] | None = None
-    model: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9._\[\]-]*$")
+    model: str | None = MODEL
 
 
-class ProjectBase(BaseModel):
-    @field_validator("color", check_fields=False)
-    @classmethod
-    def _color(cls, v):
-        if v is not None and not HEX_COLOR.match(v):
-            raise ValueError("color must be #rrggbb")
-        return v
+class TriggerCreate(NodeBase):
+    project_id: str
+    name: str | None = Field(default=None, max_length=60)
+    color: str | None = None
+    when: Literal["after", "schedule", "watch", "inbox"] = "after"
+    source_id: str | None = None
+    target_ids: list[str] = Field(default_factory=list, max_length=50)
+    pattern: str = Field(default="", max_length=200)
+    cron: str = Field(default="", max_length=100)
+    prompt: str | None = PROMPT
+    enabled: bool = True
+    board_x: float | None = None
+    board_y: float | None = None
 
 
-class ProjectCreate(ProjectBase):
+class TriggerUpdate(NodeBase):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    color: str | None = None
+    when: Literal["after", "schedule", "watch", "inbox"] | None = None
+    source_id: str | None = None
+    target_ids: list[str] | None = Field(default=None, max_length=50)
+    pattern: str | None = Field(default=None, max_length=200)
+    cron: str | None = Field(default=None, max_length=100)
+    prompt: str | None = PROMPT
+    enabled: bool | None = None
+    board_x: float | None = None
+    board_y: float | None = None
+    group_id: str | None = None
+
+
+class InboxAction(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    folder: str = Field(min_length=1, max_length=300)
+
+
+class InboxConfig(BaseModel):
+    folder: str = Field(min_length=1, max_length=300)
+    actions: list[InboxAction] = Field(default_factory=list, max_length=12)
+
+
+class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     color: str = "#d4ff5c"
     folder: str
     description: str | None = Field(default=None, max_length=5000)
     create_folder: bool = False
 
+    @field_validator("color")
+    @classmethod
+    def _c(cls, v):
+        return _color(v)
 
-class ProjectUpdate(ProjectBase):
+
+class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     color: str | None = None
-    folder: str | None = None
     description: str | None = Field(default=None, max_length=5000)
-    create_folder: bool = False
     paused: bool | None = None
+    inbox: InboxConfig | None = None
 
-
-class TriggerCreate(BaseModel):
-    source_id: str
-    target_id: str
-    # Empty pattern: fire whenever the source finishes a turn, without a file.
-    pattern: str = Field(default="*.md", max_length=200)
-    prompt: str = Field(default=triggers.DEFAULT_PROMPT, min_length=1, max_length=20000)
-    enabled: bool = True
-
-
-class TriggerUpdate(BaseModel):
-    pattern: str | None = Field(default=None, max_length=200)
-    prompt: str | None = Field(default=None, min_length=1, max_length=20000)
-    enabled: bool | None = None
-
-
-class GroupBase(BaseModel):
-    @field_validator("color", check_fields=False)
+    @field_validator("color")
     @classmethod
-    def _color(cls, v):
-        if v is not None and not HEX_COLOR.match(v):
-            raise ValueError("color must be #rrggbb")
-        return v
+    def _c(cls, v):
+        return _color(v)
 
 
-class GroupCreate(GroupBase):
+class GroupCreate(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     color: str
-    project_id: str | None = None
+    project_id: str
     x: float
     y: float
     width: float = Field(default=560, ge=120, le=20000)
     height: float = Field(default=360, ge=80, le=20000)
 
+    @field_validator("color")
+    @classmethod
+    def _c(cls, v):
+        return _color(v)
 
-class GroupUpdate(GroupBase):
+
+class GroupUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=60)
     color: str | None = None
     x: float | None = None
@@ -216,9 +264,14 @@ class GroupUpdate(GroupBase):
     width: float | None = Field(default=None, ge=120, le=20000)
     height: float | None = Field(default=None, ge=80, le=20000)
 
+    @field_validator("color")
+    @classmethod
+    def _c(cls, v):
+        return _color(v)
+
 
 class PromptIn(BaseModel):
-    text: str | None = Field(default=None, max_length=20000)
+    text: str | None = Field(default=None, max_length=50000)
 
 
 class ReorderIn(BaseModel):
@@ -230,35 +283,36 @@ class MkdirIn(BaseModel):
 
 
 def check_home(path: str) -> str:
-    p = inside_root(path)
+    p = Path(path)
     if not p.is_dir():
-        raise HTTPException(400, "Home folder does not exist")
+        raise HTTPException(400, "Working folder does not exist")
     return str(p)
 
 
-def resolve_home(path: str, project_id: str | None, create: bool) -> str:
-    """Validate an agent folder; inside a project it is the project folder or a folder below it."""
-    p = inside_root(path)
-    if project_id:
-        project = db.get_project(project_id)
-        if not project:
-            raise HTTPException(400, "Project not found")
-        folder = Path(project["folder"])
-        if p != folder and folder not in p.parents:
-            raise HTTPException(400, f"The agent folder must be the project folder {folder} or a folder inside it")
+def resolve_home(path: str | None, project_id: str, create: bool) -> str:
+    """The project folder or a folder inside it."""
+    project = store.get_project(project_id)
+    if not project:
+        raise HTTPException(400, "Project not found")
+    folder = Path(project["folder"]).resolve()
+    p = inside_root(path) if path else folder
+    if p != folder and folder not in p.parents:
+        raise HTTPException(400, f"The working folder must be the project folder {folder} or a folder inside it")
+    if store.DIR in p.relative_to(folder).parts:
+        raise HTTPException(400, f"{store.DIR} holds the configuration, pick another folder")
     if not p.exists() and create:
         p.mkdir(parents=True)
     if not p.is_dir():
-        raise HTTPException(400, "Home folder does not exist")
+        raise HTTPException(400, "Working folder does not exist")
     return str(p)
 
 
-def resolve_project_folder(path: str, create: bool, exclude_id: str | None = None) -> str:
+def resolve_project_folder(path: str, create: bool) -> str:
     p = inside_root(path)
     if p == FS_ROOT:
         raise HTTPException(400, "Pick a folder below the root, not the root itself")
-    for other in db.list_projects():
-        if other["id"] != exclude_id and other["folder"] == str(p):
+    for other in store.list_projects():
+        if Path(other["folder"]).resolve() == p:
             raise HTTPException(409, f"Project '{other['name']}' already uses this folder")
     if not p.exists() and create:
         p.mkdir(parents=True)
@@ -267,17 +321,12 @@ def resolve_project_folder(path: str, create: bool, exclude_id: str | None = Non
     return str(p)
 
 
-def check_headless(agent: dict) -> None:
-    if agent.get("mode") == "headless":
+def check_headless(node: dict) -> None:
+    if node.get("mode") == "headless":
         try:
-            build_argv(agent, None, None)
+            build_argv(node, None, None)
         except ValueError as e:
             raise HTTPException(400, str(e))
-
-
-def check_cron_complete(agent: dict) -> None:
-    if agent.get("cron_enabled") and not (agent.get("cron_expr") and (agent.get("cron_prompt") or "").strip()):
-        raise HTTPException(400, "A schedule needs both a cron expression and a prompt")
 
 
 # --- api ---------------------------------------------------------------------
@@ -288,27 +337,23 @@ async def me(user: dict = Depends(require_user)):
 
 @app.get("/api/agents")
 async def list_agents(_: dict = Depends(require_user)):
-    return [serialize(a) for a in db.list_agents()]
+    return [serialize(a) for a in store.list_agents()]
 
 
 @app.post("/api/agents", status_code=201)
 async def create_agent(body: AgentCreate, _: dict = Depends(require_user)):
     data = body.model_dump()
-    create = data.pop("create_home")
-    data["home_dir"] = resolve_home(data["home_dir"], data["project_id"], create)
-    check_cron_complete(data)
+    data["home_dir"] = resolve_home(data["home_dir"], data["project_id"], data.pop("create_home"))
     check_headless(data)
-    agent = db.create_agent(data)
-    sync_job(agent)
-    if agent["autostart"] and agent["mode"] != "headless":
-        manager.start(agent)
-    return serialize(agent)
+    node = store.create_node(data["project_id"], "shell" if data["mode"] == "shell" else "agent", data)
+    if node["autostart"] and node["mode"] != "headless" and not (node["mode"] == "shell" and node["run"] == "job"):
+        manager.start(node)
+    return serialize(node)
 
 
 @app.post("/api/agents/reorder")
 async def reorder(body: ReorderIn, _: dict = Depends(require_user)):
-    for i, agent_id in enumerate(body.ids):
-        db.update_agent(agent_id, {"position": i})
+    store.reorder_nodes(body.ids)
     return {"ok": True}
 
 
@@ -317,29 +362,25 @@ async def update_agent(agent_id: str, body: AgentUpdate, _: dict = Depends(requi
     current = get_or_404(agent_id)
     data = body.model_dump(exclude_unset=True)
     create = data.pop("create_home", False)
-    if "home_dir" in data or "project_id" in data:
-        merged = current | data
-        data["home_dir"] = resolve_home(merged["home_dir"], merged["project_id"], create)
-    if data.get("group_id") and not db.get_group(data["group_id"]):
+    if "home_dir" in data:
+        data["home_dir"] = resolve_home(data["home_dir"], current["project_id"], create)
+    if data.get("group_id") and not store.get_group(data["group_id"]):
         raise HTTPException(400, "Group not found")
-    check_cron_complete(current | data)
+    if "mode" in data and (data["mode"] == "shell") != (current["mode"] == "shell"):
+        raise HTTPException(400, "A node can't switch between agent and shell; create a new node instead")
     check_headless(current | data)
     if data.get("mode") == "headless" and current["mode"] != "headless":
         await manager.stop(agent_id)  # the terminal session is not used any more
-    agent = db.update_agent(agent_id, data)
-    sync_job(agent)
-    return serialize(agent)
+    return serialize(store.update_node(agent_id, data))
 
 
 @app.delete("/api/agents/{agent_id}", status_code=204)
 async def delete_agent(agent_id: str, _: dict = Depends(require_user)):
     get_or_404(agent_id)
-    remove_job(agent_id)
     await manager.remove(agent_id)
     await headless.remove(agent_id)
     telemetry.clear_agent(agent_id)
-    db.delete_triggers_for_agent(agent_id)
-    db.delete_agent(agent_id)
+    store.delete_node(agent_id)
 
 
 def terminal_agent_or_400(agent_id: str) -> dict:
@@ -376,10 +417,30 @@ async def restart_agent(agent_id: str, _: dict = Depends(require_user)):
 @app.post("/api/agents/{agent_id}/prompt")
 async def prompt_agent(agent_id: str, body: PromptIn, _: dict = Depends(require_user)):
     get_or_404(agent_id)
-    task = asyncio.create_task(run_prompt(agent_id, body.text, "manual"))
+    task = asyncio.create_task(run_prompt(agent_id, body.text, "typed" if body.text else "manual"))
     _background.add(task)
     task.add_done_callback(_background.discard)
     return {"ok": True}
+
+
+@app.get("/api/nodes/{node_id}/history")
+async def node_history(node_id: str, limit: int = 100, _: dict = Depends(require_user)):
+    """One line per run, newest first: start, what started it, run time, end event."""
+    if not store.get_node(node_id):
+        raise HTTPException(404, "node not found")
+    return {"entries": history.read(node_id, max(1, min(limit, 1000)))}
+
+
+@app.get("/api/projects/{project_id}/history")
+async def project_history(project_id: str, limit: int = 300, _: dict = Depends(require_user)):
+    """Runs of all nodes of a project, newest first (runs in progress on top)."""
+    if not store.get_project(project_id):
+        raise HTTPException(404, "project not found")
+    limit = max(1, min(limit, 2000))
+    nodes = [n for n in store.list_agents() + store.list_triggers() if n["project_id"] == project_id]
+    entries = [e | {"node_id": n["id"]} for n in nodes for e in history.read(n["id"], limit)]
+    entries.sort(key=lambda e: (e["end"] is None, e["at"]), reverse=True)
+    return {"entries": entries[:limit]}
 
 
 # --- headless agents --------------------------------------------------------------
@@ -402,7 +463,7 @@ async def cancel_run(agent_id: str, _: dict = Depends(require_user)):
 async def new_conversation(agent_id: str, _: dict = Depends(require_user)):
     """Forget the Claude session: the next run starts fresh. The transcript gets a marker."""
     get_or_404(agent_id)
-    db.update_agent(agent_id, {"claude_session": None})
+    store.set_claude_session(agent_id, None)
     headless.get(agent_id).add("info", text="New conversation: the next prompt starts fresh")
     return {"ok": True}
 
@@ -425,10 +486,12 @@ class NtfySettings(BaseModel):
     public_url: str | None = Field(default=None, max_length=300, pattern=r"^https?://")
     login_check: bool | None = None
     login_remind_h: float | None = Field(default=None, ge=0.5, le=168)
+    notify_inbox: bool | None = None
 
 
 def _settings_out() -> dict:
-    return {"ntfy": notify.public_settings(), "login": notify.login, "last_send": notify.last_send}
+    return {"ntfy": notify.public_settings(), "login": notify.login, "last_send": notify.last_send,
+            "openrouter_keys": apikeys.public()}
 
 
 @app.get("/api/settings")
@@ -449,6 +512,43 @@ async def test_ntfy(_: dict = Depends(require_admin)):
         await notify.send("Test", "Notifications from Agents work.", notify._link(s), s)
     except Exception as e:
         raise HTTPException(400, f"Sending failed: {e}")
+    return _settings_out()
+
+
+class ApiKeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    key: str = Field(min_length=8, max_length=300, pattern=r"^\S+$")
+
+
+class ApiKeyUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    key: str | None = Field(default=None, min_length=8, max_length=300, pattern=r"^\S+$")  # omitted: keep
+    default: bool | None = None
+
+
+@app.post("/api/settings/openrouter-keys")
+async def add_openrouter_key(body: ApiKeyIn, _: dict = Depends(require_admin)):
+    try:
+        apikeys.add(body.name.strip(), body.key.strip())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _settings_out()
+
+
+@app.patch("/api/settings/openrouter-keys/{key_id}")
+async def update_openrouter_key(key_id: str, body: ApiKeyUpdate, _: dict = Depends(require_admin)):
+    try:
+        apikeys.update(key_id, body.name.strip() if body.name else None, body.key.strip() if body.key else None, body.default)
+    except KeyError:
+        raise HTTPException(404, "Key not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _settings_out()
+
+
+@app.delete("/api/settings/openrouter-keys/{key_id}")
+async def delete_openrouter_key(key_id: str, _: dict = Depends(require_admin)):
+    apikeys.remove(key_id)
     return _settings_out()
 
 
@@ -506,106 +606,189 @@ async def statusline(request: Request):
 
 # --- triggers ------------------------------------------------------------------------
 def _trigger_out(t: dict) -> dict:
-    return t | {"last_fired": triggers.last_fired.get(t["id"])}
+    return t | {"last_fired": triggers.last_fired.get(t["id"]), "next_run": next_run(t["id"])}
+
+
+def _check_trigger(t: dict) -> None:
+    """References must be runnable nodes of the trigger's project."""
+    def runnable(node_id: str, what: str) -> dict:
+        n = store.get_agent(node_id)
+        if not n or n["project_id"] != t["project_id"]:
+            raise HTTPException(400, f"The {what} must be an agent or shell of the same project")
+        return n
+
+    if t["when"] == "after":
+        if not t.get("source_id"):
+            raise HTTPException(400, "An 'after' trigger needs a source node")
+        runnable(t["source_id"], "source")
+        if t["source_id"] in t["target_ids"]:
+            raise HTTPException(400, "A node can't trigger itself")
+    for tid in t["target_ids"]:
+        runnable(tid, "target")
+    if t["when"] == "schedule":
+        try:
+            validate_cron(t.get("cron") or "")
+        except ValueError as e:
+            raise HTTPException(400, f"invalid cron expression: {e}")
+    if t["when"] == "watch" and not (t.get("pattern") or "").strip():
+        raise HTTPException(400, "A watch trigger needs a file pattern, e.g. docs/*.md")
 
 
 @app.get("/api/triggers")
 async def list_triggers(_: dict = Depends(require_user)):
-    return [_trigger_out(t) for t in db.list_triggers()]
+    return [_trigger_out(t) for t in store.list_triggers()]
 
 
 @app.post("/api/triggers", status_code=201)
 async def create_trigger(body: TriggerCreate, _: dict = Depends(require_user)):
-    if body.source_id == body.target_id:
-        raise HTTPException(400, "An agent can't trigger itself")
-    get_or_404(body.source_id)
-    get_or_404(body.target_id)
-    return _trigger_out(db.create_trigger(body.model_dump() | {"pattern": body.pattern.strip()}))
+    data = body.model_dump()
+    if not store.get_project(data["project_id"]):
+        raise HTTPException(400, "Project not found")
+    data["pattern"] = data["pattern"].strip()
+    data["cron"] = data["cron"].strip()
+    if data["when"] != "after":
+        data["source_id"] = None
+    _check_trigger(data)
+    if not data.get("name"):
+        src = store.get_agent(data["source_id"]) if data["source_id"] else None
+        tgt = store.get_agent(data["target_ids"][0]) if data["target_ids"] else None
+        data["name"] = {"after": f"after {src['name'] if src else 'node'}", "schedule": "schedule",
+                        "watch": "file watch", "inbox": "inbox"}[data["when"]] + (f" to {tgt['name']}" if tgt else "")
+    return _trigger_out(store.create_node(data["project_id"], "trigger", data))
 
 
 @app.patch("/api/triggers/{trigger_id}")
 async def update_trigger(trigger_id: str, body: TriggerUpdate, _: dict = Depends(require_user)):
-    if not db.get_trigger(trigger_id):
+    current = store.get_trigger(trigger_id)
+    if not current:
         raise HTTPException(404, "Trigger not found")
     data = body.model_dump(exclude_unset=True)
-    if data.get("pattern") is not None:
-        data["pattern"] = data["pattern"].strip()
-    return _trigger_out(db.update_trigger(trigger_id, data))
+    for k in ("pattern", "cron"):
+        if data.get(k) is not None:
+            data[k] = data[k].strip()
+    merged = current | data
+    if merged["when"] != "after":
+        data["source_id"] = merged["source_id"] = None
+    if data.get("group_id") and not store.get_group(data["group_id"]):
+        raise HTTPException(400, "Group not found")
+    if set(data) - {"board_x", "board_y", "group_id"}:
+        _check_trigger(merged)
+    return _trigger_out(store.update_node(trigger_id, data))
 
 
 @app.delete("/api/triggers/{trigger_id}", status_code=204)
 async def delete_trigger(trigger_id: str, _: dict = Depends(require_user)):
-    db.delete_trigger(trigger_id)
+    if store.get_trigger(trigger_id):
+        store.delete_node(trigger_id)
+
+
+@app.post("/api/triggers/{trigger_id}/fire")
+async def fire_trigger(trigger_id: str, _: dict = Depends(require_user)):
+    """Run a trigger now (for testing): as if its event happened, without a file."""
+    t = store.get_trigger(trigger_id)
+    if not t:
+        raise HTTPException(404, "Trigger not found")
+    if not t["enabled"]:
+        raise HTTPException(400, "The trigger is disabled")
+    triggers.fire(t, {"source": "manual", "files": "(none)"})
+    return _trigger_out(t)
 
 
 # --- board groups ----------------------------------------------------------------------
 @app.get("/api/groups")
 async def list_groups(_: dict = Depends(require_user)):
-    return db.list_groups()
+    return store.list_groups()
 
 
 @app.post("/api/groups", status_code=201)
 async def create_group(body: GroupCreate, _: dict = Depends(require_user)):
-    if body.project_id and not db.get_project(body.project_id):
-        raise HTTPException(400, "Project not found")
-    return db.create_group(body.model_dump())
+    data = body.model_dump()
+    return store.create_group(data.pop("project_id"), data)
 
 
 @app.patch("/api/groups/{group_id}")
 async def update_group(group_id: str, body: GroupUpdate, _: dict = Depends(require_user)):
-    if not db.get_group(group_id):
+    g = store.update_group(group_id, body.model_dump(exclude_unset=True))
+    if not g:
         raise HTTPException(404, "Group not found")
-    return db.update_group(group_id, body.model_dump(exclude_unset=True))
+    return g
 
 
 @app.delete("/api/groups/{group_id}", status_code=204)
 async def delete_group(group_id: str, _: dict = Depends(require_user)):
-    db.delete_group(group_id)
+    store.delete_group(group_id)
 
 
 # --- projects --------------------------------------------------------------------
+def _project_out(p: dict) -> dict:
+    return p | {"inbox_count": inbox.count(p)}
+
+
 @app.get("/api/projects")
 async def list_projects(_: dict = Depends(require_user)):
-    return db.list_projects()
+    return [_project_out(p) for p in store.list_projects()]
 
 
 @app.post("/api/projects", status_code=201)
 async def create_project(body: ProjectCreate, _: dict = Depends(require_user)):
     data = body.model_dump()
-    data["folder"] = resolve_project_folder(data["folder"], data.pop("create_folder"))
-    return db.create_project(data)
+    folder = resolve_project_folder(data.pop("folder"), data.pop("create_folder"))
+    return _project_out(store.create_project(folder, data))
+
+
+def _clean_rel(path: str, what: str) -> str:
+    parts = [x for x in path.strip().strip("/").split("/") if x not in ("", ".")]
+    if not parts or ".." in parts or "\x00" in path:
+        raise HTTPException(400, f"{what} must be a folder inside the project, e.g. inbox/open")
+    if parts[0] == store.DIR:
+        raise HTTPException(400, f"{what} can't be inside {store.DIR}")
+    return "/".join(parts)
 
 
 @app.patch("/api/projects/{project_id}")
 async def update_project(project_id: str, body: ProjectUpdate, _: dict = Depends(require_user)):
-    current = db.get_project(project_id)
+    current = store.get_project(project_id)
     if not current:
         raise HTTPException(404, "Project not found")
     data = body.model_dump(exclude_unset=True)
-    create = data.pop("create_folder", False)
-    if "folder" in data:
-        folder = resolve_project_folder(data["folder"], create, exclude_id=project_id)
-        if folder != current["folder"] and db.project_agent_count(project_id):
-            raise HTTPException(409, "Move or delete the project's agents before changing its folder")
-        data["folder"] = folder
-    project = db.update_project(project_id, data)
+    if data.get("inbox") is not None:
+        ib = data["inbox"]
+        folder = _clean_rel(ib["folder"], "The inbox folder")
+        names, actions = set(), []
+        for a in ib["actions"]:
+            name = a["name"].strip()
+            if not name or name.lower() in names:
+                raise HTTPException(400, f"Inbox action names must be unique and not empty ({name!r})")
+            names.add(name.lower())
+            target = _clean_rel(a["folder"], f"The folder of '{name}'")
+            if target == folder:
+                raise HTTPException(400, f"'{name}' must move items out of the inbox folder")
+            actions.append({"name": name, "folder": target})
+        data["inbox"] = {"folder": folder, "actions": actions}
+    project = store.update_project(project_id, data)
     if "paused" in data:
-        # schedules of the project's agents are removed while paused, restored on activate
-        for agent in db.list_agents():
-            if agent["project_id"] == project_id:
-                sync_job(agent)
         log.info("project %s %s", project["name"], "paused" if project["paused"] else "activated")
-    return project
+    return _project_out(project)
 
 
 @app.delete("/api/projects/{project_id}", status_code=204)
 async def delete_project(project_id: str, _: dict = Depends(require_user)):
-    if not db.get_project(project_id):
+    """Remove the project from the app. Its folder, including .agentsproject, stays on disk:
+    adding the folder again brings the project back."""
+    if not store.get_project(project_id):
         raise HTTPException(404, "Project not found")
-    if db.project_agent_count(project_id):
-        raise HTTPException(409, "Delete or move the project's agents first")
-    db.delete_groups_for_project(project_id)
-    db.delete_project(project_id)  # the folder on disk is left untouched
+    for n in store.list_agents():
+        if n["project_id"] == project_id:
+            await manager.remove(n["id"])
+            await headless.remove(n["id"])
+    store.unregister_project(project_id)
+    sync_schedules()
+
+
+@app.post("/api/projects/reorder")
+async def reorder_projects(body: ReorderIn, _: dict = Depends(require_user)):
+    store.reorder_projects(body.ids)
+    return {"ok": True}
 
 
 # --- folder browser ------------------------------------------------------------

@@ -1,18 +1,22 @@
 # agents
 
-A web console for running Claude Code sessions ("agents") on this machine, organised into
-projects.
+A web console for running Claude Code sessions and shell jobs on this machine, organised into
+projects and wired together with triggers.
 
-- **Projects** have a name, a color, a description and a **folder**, and can be paused.
-- **Agents** belong to a project and work in its folder (an own or shared subfolder is optional).
-  Each agent has a name, a color, a status and an optional cron schedule. It runs as **Claude**
-  in a live terminal, **Claude headless** (`claude -p` per prompt, with a transcript), or as a
-  plain **Shell** with an optional startup command (e.g. a dev server, whose output is the log).
-- **Files**: a file browser per project, with a tree and an editor/viewer (markdown, code, images).
-- **Board**: agents as boxes you can arrange and group; **triggers** let one agent prompt another
-  when it finishes a turn.
+- **Projects** are folders. Their configuration lives in the folder itself, in `.agentsproject/`
+  (YAML and markdown), so it can be versioned with the project and edited by hand.
+- **Nodes** belong to a project: **agents** (Claude in a live terminal, or headless `claude -p`
+  per prompt), **shells** (a *service* such as a dev server, or a *job* that runs a command and
+  finishes) and **triggers**.
+- **Triggers** are nodes of their own: one source, n targets. They fire *after* a node finishes,
+  on a cron *schedule*, when files in the project are *watched* and change, or when an item lands in
+  the *inbox*.
+- **Inbox**: agents or scripts write documents into the project's inbox folder; you review them
+  and move them on with configurable actions (*Approve*, *Reject*, …).
+- **Tabs per project**: *Inbox*, *Configuration* (board or list), *Files* (tree + editor) and
+  *History* (one line per run of every node).
 - **Users**: a default admin account, user management, no public sign-up.
-- **Notifications** via ntfy when an agent needs input, and a reminder when the Claude login is gone.
+- **Notifications** via ntfy when an agent needs input, an inbox item arrives, or the Claude login is gone.
 
 ```
 browser ──► Vite :8700 ──┬─ /api/auth/* ─► auth service :8711   (Node · Hono · better-auth · SQLite)
@@ -65,11 +69,39 @@ Configuration lives in `.env` (see `.env.example`). `BETTER_AUTH_SECRET` is gene
 | `AGENTS_TELEMETRY` | `true` | Inject the usage-reporting statusLine into `claude` agents |
 | `AGENTS_API_PORT` | `8710` | Backend port (also used by the statusLine hook) |
 
+## Project folder
+
+```
+my-project/
+  .agentsproject/
+    project.yaml          name, color, description, paused, inbox folder + actions
+    board.yaml            board positions and groups (safe to delete)
+    docs-writer/          one folder per node, named after it ("My Ägent" -> my-aegent)
+      config.yaml         kind: agent | shell | trigger, and its settings
+      prompt.md           the node's prompt (agents, triggers)
+      runtime/            runtime data, not configuration (ignored via .agentsproject/.gitignore)
+        history.log       one line per run
+    nightly-schedule/
+      config.yaml         kind: trigger, when: schedule, cron: "0 2 * * *", targets: [docs-writer]
+  inbox/open/             default inbox folder
+```
+
+- The app only keeps a registry of project folders (and runtime state such as Claude session ids)
+  in its database. Everything else is read from these files and re-read within a few seconds when
+  they change on disk, whether you edit them by hand, pull them with git or an agent writes them.
+- Nodes reference each other by folder name (`source:`, `targets:`). Renaming a node renames its
+  folder and updates the triggers that point to it.
+- *New project* on a folder that already has `.agentsproject` (e.g. a cloned repository) opens it
+  with its nodes. *Remove* only unregisters the project; its folder and configuration stay.
+- Databases from before this layout are migrated once: agents and their schedules and triggers
+  are written into each project's `.agentsproject` (old cron settings become schedule triggers).
+  Agents that had no project are not migrated.
+
 ## How it works
 
-- **Projects.** The sidebar lists projects with agent counts and a pulse when one is working.
-  `All agents` shows everything, tagged by project. A project's folder is locked while it has
-  agents, and a project can only be deleted once it has none. Folders on disk are never deleted.
+- **Projects.** The sidebar lists projects with node counts, an inbox badge and a pulse when one
+  is working. `All nodes` shows every project's board at once. A project's folder can't change
+  after creation (its configuration lives there).
 - **Pause / Activate.** The project header has a *Pause* button. While a project is paused,
   nothing in it starts on its own: schedules are removed (restored on *Activate*), triggers into or
   out of its agents are skipped (shown as "skipped: project paused"), and autostart is off. Running
@@ -77,16 +109,20 @@ Configuration lives in `.env` (see `.env.example`). `BETTER_AUTH_SECRET` is gene
 - **Agent folders.** Inside a project, an agent works in the project folder by default. Choose
   *Subfolder* to give it `<project folder>/<subfolder>` instead: a new one (created if missing) or
   an existing one, which agents can share. The backend rejects anything outside the project folder.
-  Agents without a project, for example ones created before projects existed, show up under
-  *No project*. They can be moved into a project from their settings.
 - **Sessions are persistent.** Each agent's process runs in a PTY owned by the backend.
   Collapsing a card or closing the tab only detaches the viewer. The scrollback is replayed when you
   reconnect. Several tabs can watch the same session.
-- **Shell agents.** *Runs as → Shell* opens a login shell in the working folder. An optional
-  startup command (`./start.sh`, `npm run dev`) runs first; its output is what you see, and when
-  it ends you get the shell prompt. With *autostart*, a dev server comes up with the backend. No
-  Claude wrapping, model or hooks.
-- **Files.** The project header's *Files* button opens a file browser for the project folder:
+- **Shell nodes** run in a login shell in their working folder, with no Claude wrapping, model or hooks.
+  - A **service** runs an optional startup command (`./start.sh`, `npm run dev`); its output is
+    what you see, and when it ends you get the shell prompt. With *autostart*, a dev server comes
+    up with the backend. A service never finishes, so it doesn't fire *after* triggers.
+  - A **job** runs its command once and finishes (status *done*, or *exited* with the exit code).
+    Start it with ▶, from a schedule or from a trigger; *after* triggers fire when it ends, with
+    `{exit_code}`. Trigger values arrive as environment variables: `AGENTS_PROMPT`, `AGENTS_FILE`,
+    `AGENTS_FILES`, `AGENTS_SOURCE`, `AGENTS_EXIT_CODE`, …
+- **Prompt.** An agent's `prompt.md` is what the ✈ button sends, and what triggers send when they
+  have no prompt of their own.
+- **Files.** The project's *Files* tab is a file browser for the project folder:
   a tree ([react-arborist](https://github.com/brimdata/react-arborist); folders load when opened,
   double-click renames, drag to move, toolbar for new file/folder, delete, hidden files) and a
   viewer: markdown in [@uiw/react-md-editor](https://github.com/uiwjs/react-md-editor) (preview,
@@ -102,62 +138,86 @@ Configuration lives in `.env` (see `.env.example`). `BETTER_AUTH_SECRET` is gene
   Your rc files apply, and you drop back into a shell if Claude exits.
 - **Status.** `stopped` (no process), `working` (recent output that wasn't keystroke echo
   or a resize redraw), `idle`, `exited`.
-- **Schedules.** Standard 5-field cron, in the server's local time. When a schedule fires,
-  the backend starts the session if needed, waits until it is idle (up to 10 min), then pastes the
-  prompt and presses Enter. You see it happen in the terminal. The ✈ button sends the
-  prompt immediately.
+- **Delivery.** When a trigger or ✈ sends a prompt, the backend starts the session if needed,
+  waits until it is idle (up to 10 min), then pastes the prompt and presses Enter. You see it
+  happen in the terminal.
 - **Trust prompt.** Claude asks whether to trust a new folder, and the default answer is *No, exit*.
   Scheduled prompts detect this screen and skip with a notice. Open the agent once and confirm.
-- **Queueing.** Prompts for the same agent (schedule, ✈, triggers) are queued and delivered one after another.
+- **History.** Every node keeps a one-line-per-run log in `.agentsproject/<node>/runtime/history.log`,
+  shown in the project's *History* tab (all nodes, newest first, filterable by node) and in the
+  node's own *History* tab: start time, what started it
+  (`trigger <name>`, `schedule`, `manual`, `typed`, `autostart`), run time and end event
+  (`finished`, `exit <code>`, `stopped`, `failed: …`). Attempts that started nothing (e.g.
+  `already running`, `skipped: project paused`) are listed without a run time. Tab-separated,
+  trimmed to the last 1000 lines.
+- **Queueing.** Prompts for the same node (schedules, ✈, triggers) are queued and delivered one after another.
 
 ## Board and triggers
 
-The **Board** view (toggle Board / List in the page header) shows each agent as a small box you
-can drag around. Positions are saved per agent. A clock icon marks agents with a schedule
-(hover it to see the next run). Click a box to open the full agent (terminal and controls) in a
-modal on top.
+The *Configuration* tab shows the project as a **board** (or a list of cards). Agents and shells
+are boxes, triggers are small nodes with lines from their source and to their targets. Drag nodes
+around; positions are saved in `board.yaml`. Click an agent or shell to open it, with the tabs
+*Main* (terminal or transcript, controls, its triggers), *History* and *Configuration* (its settings);
+a trigger (click the node or one of its lines) opens with *Main* (overview, last firing, *Run now*),
+*History* and *Configuration*. Schedules show up as trigger nodes (next run on the node).
 
-**Groups** are visual frames on the board: a dashed outline with a coloured label. Click
-**Group** (top left of the board) to add one. Drag an agent into a frame to make it a member,
-and drag it out to release it; the frame lights up while you drop. Dragging a frame by its label
-moves its members with it. Select a frame to resize it from the corners and edges, and double-click
-the label (or use the ⚙ icon) to rename it, change its colour or remove it. Removing a group keeps its
-agents where they are. Groups have no effect on how agents run, and trigger lines are drawn
-between agents whether or not they are grouped.
+**Groups** are visual frames: click **Group** (top left of the board), drag nodes in and out (the
+frame lights up while you drop), move a frame by its label with its members, resize it when
+selected, and double-click the label to rename, recolour or remove it. Removing a group keeps its
+nodes where they are. Groups have no effect on how nodes run.
 
-**Triggers** connect agents: drag from A's right handle to B's left handle and set:
+**Triggers** are created with *New node → Trigger*, or by dragging from one node's right handle to
+another's left handle (that opens a prefilled *after* trigger). Dragging from a trigger to a node
+adds a target; dragging from a node to an *after* trigger makes it the source. Each trigger has:
 
-- **When**: A finishes a turn and
-  - **files matching a pattern changed** (a glob relative to A's folder, default `*.md`; `*` also
-    matches subfolders). B gets one prompt per file. Placeholders: `{file}` (absolute path of the
-    original file; nothing is copied), `{filename}`, `{folder}` (A's folder), `{source}` (A's name).
-  - **always**: no file needed, e.g. "A finished a change, B runs the tests". B gets one prompt
-    per turn. Placeholders: `{files}` (files changed during the turn, or "(none)"), `{folder}`,
-    `{source}`.
-- **Prompt** for B, using those placeholders.
-- B is started with `--add-dir <A's folder>` (for `claude` agents, unless it already works in or
-  below that folder), so it can read A's files without stopping at a permission prompt. A trigger
-  added while B is running applies after B's session restarts.
+- **When**
+  - **after a node**: the source finishes a Claude turn, a headless run or a shell job.
+    Optionally only when files matching a glob changed (relative to the source's folder, `*` also
+    matches subfolders): then targets get one prompt per file.
+  - **schedule**: standard 5-field cron, in the server's local time.
+  - **watch files**: a glob relative to the project folder; fires for files that appear or change.
+  - **inbox**: a new item in the project's inbox (optionally matching a glob).
+- **Targets**: one or more nodes. Agents get the prompt; shell jobs run; services are started if
+  they aren't running.
+- **Prompt override** (`prompt.md` of the trigger), usually empty: each target then runs its own
+  `prompt.md`, which is where a node's work is described. Set it only to send something else. Placeholders:
+  `{file}` (absolute path; nothing is copied), `{filename}`, `{files}` (changed files, or
+  "(none)"), `{folder}`, `{source}`, `{trigger}`, `{project}`, `{exit_code}`.
+- *Run now* fires it by hand; *Enabled* switches it off without deleting it.
 
-A line on the board connects A and B, labelled with the pattern (or *on finish*) and the time it
-last fired; click the line to edit or remove the trigger.
+Details:
 
+- Targets are started with `--add-dir <source folder>` (for `claude` agents, unless they already
+  work in or below it), so they can read the source's files without a permission prompt. A trigger
+  added while a target is running applies after its session restarts.
 - For `claude` agents, turn start and end come from Claude Code **UserPromptSubmit** and **Stop
   hooks** injected through the same `--settings` file as the status line (`event_hook.py` →
   `POST /internal/event`, token-protected). For other commands, it is the session going from
   *idle* to *working* and back.
-- "Changed during the turn" means modified since the turn started. Agents sharing a folder don't
-  pick up each other's earlier work, but changes another agent makes in the same folder while the
-  turn runs are included.
-- The same file version never fires twice, and there are at most 5 prompts per turn.
-- Loop guard: a turn started by a trigger counts one more hop than the turn that sent it;
-  a cron, manual or typed prompt starts at zero. After 10 hops in a row triggers stop
-  (shown on the trigger), which ends A ↔ B ping-pong without limiting frequent triggers.
-- If the target agent isn't running, the trigger starts it, waits for Claude's input box
-  and checks via the prompt hook that the prompt was accepted (pressing Enter once more if
-  needed); otherwise the trigger shows "failed".
-- Hidden folders, `node_modules`, `.venv` and build folders are not scanned.
-- An agent cannot trigger itself. Deleting an agent removes its triggers.
+- "Changed during the turn" means modified since the turn started. The same file version never
+  fires twice, and there are at most 5 prompts per firing.
+- Loop guard: a run started by a trigger counts one more hop than the run that sent it; schedules,
+  manual and typed prompts start at zero. After 10 hops in a row triggers stop (shown on the
+  trigger), which ends A ↔ B ping-pong without limiting frequent triggers.
+- If a target agent isn't running, the trigger starts it, waits for Claude's input box and checks
+  via the prompt hook that the prompt was accepted (pressing Enter once more if needed); otherwise
+  the trigger shows "failed".
+- Hidden folders (including `.agentsproject`), `node_modules`, `.venv` and build folders are not scanned.
+- Deleting a node removes it from every trigger.
+
+## Inbox
+
+Each project has an **inbox folder** (default `inbox/open`, relative to the project folder) and a
+list of **inbox actions**, set under *Project → Inbox*. An action has a name and a folder; the
+default ones are *Approve* → `inbox/approved` and *Reject* → `inbox/rejected`.
+
+- Anything that writes a file into the inbox folder, such as an agent told to "put your report into
+  `inbox/open/`" or a shell job, creates an item. Subfolders are not listed.
+- The *Inbox* tab lists the items (name and date, newest first) on the left, and shows the selected
+  one on the right in the file viewer, where you can edit and save it. The action buttons move the
+  item into the action's folder (a `-2` suffix avoids overwriting). The first action is the main one.
+- A new item sends an ntfy message (*Project "name" has a new item for review.*) that opens the
+  inbox (`/?inbox=<project id>`), and fires *inbox* triggers, e.g. to let an agent pre-check it.
 
 ## Headless agents
 
@@ -178,28 +238,40 @@ and *New conversation*.
   listed in the run's result line.
 - **Keep the conversation** (default on) resumes the same Claude session (`--resume`), so the
   agent remembers earlier runs. Off: every prompt starts fresh.
-- Triggers fire when a run ends, with no hooks needed. Transcripts are kept in
+- *After* triggers fire when a run ends, with no hooks needed. Transcripts are kept in
   `backend/.runtime/transcripts/` (last 1000 entries per agent).
 - Headless runs don't report the 5h/7d usage figures (the status line only runs interactively).
   They are still counted in the account-wide figures the next terminal agent reports.
 
 ## Settings and notifications
 
-Admins open **Settings** from the avatar menu.
+**Settings** is a page (avatar menu → *Settings*, or `#settings/<section>`), with its sections
+listed on the left:
+
+- *Your account*: **Profile** (display name) and **Password and sessions** (change password, sign
+  out all other sessions).
+- *Administration* (admins only): **Notifications**, **API keys**, **Claude login** and **Users**
+  (add, set temporary password, change role, block, delete).
+
+Each section saves on its own.
 
 - **Push notifications (ntfy)**: server (default `https://ntfy.sh`), topic, optional access token,
   the link base URL and priority. When an agent waits for you (a permission prompt, a question, or
   the folder-trust dialog), you get one message per wait: *Agent "name" requires your input.*
   Tapping it opens that agent (`/?agent=<id>`). The text is deliberately neutral: no prompts,
   output or tool names. Nothing is sent if you answer within *Notify after* (default 30 s). Optionally
-  you can also be notified when an agent has finished and is idle.
+  you can also be notified when an agent has finished and is idle, and (on by default) when a new
+  item arrives in a project inbox.
   - Detection: Claude Code's **Notification hook** (same `--settings` file as the status line),
     plus the rendered terminal screen (`pyte`): every Claude decision dialog (permission prompt,
     question with options, plan approval, folder trust) ends with "Esc to cancel". Typing into the
     terminal clears it. Headless agents notify when a run fails or a tool was denied.
   - **Per agent** (*Notify when it needs input*): *Automatic* (default) notifies only for agents that
-    run unattended, i.e. scheduled agents and targets of triggers; or *Always* / *Never*.
+    run unattended, i.e. targets of an enabled trigger (including schedules); or *Always* / *Never*.
   - On public ntfy.sh, anyone who knows the topic can read it: use a long random topic or a token.
+- **OpenRouter API keys**: any number of named keys for the whole program, one of them the default
+  (starred). They are write-only: the browser only ever sees a name and the last four characters.
+  Add, rename, replace or delete them here.
 - **Claude login**: `claude auth status` runs every 10 minutes. While the CLI is signed out, a
   reminder (*Sign-in required*) is sent every few hours (default 6 h). *Check now* shows the
   current state.
@@ -246,9 +318,12 @@ Everything personal stays local and is excluded by `.gitignore`:
 |---|---|
 | `.env` | `BETTER_AUTH_SECRET` and your local configuration |
 | `auth/auth.db` | user accounts, password hashes, sessions |
-| `backend/agents.db` | projects, agents (folders, commands, prompts), triggers, groups, settings incl. the ntfy token |
+| `backend/agents.db` | the list of project folders, Claude session ids, settings incl. the ntfy token and OpenRouter API keys (older databases also keep the pre-migration tables) |
 | `backend/.runtime/` | generated hook settings (local paths) and headless transcripts (prompts and output) |
 | `.run/` | `start.sh` pid file and the dev log |
+
+Node configuration and prompts are not in this repository: they live in each project's own
+`.agentsproject/` folder, next to that project's files.
 
 Your Claude login is not stored here: the `claude` CLI keeps it (on macOS in the Keychain), and
 agents use it as-is. The repository contains no accounts, paths or tokens; the only built-in
@@ -259,7 +334,7 @@ credential is the documented default `admin / admin`.
 - `npm run dev` runs uvicorn with `--reload`. Editing backend code restarts it and **ends all
   sessions**. Agents marked *autostart* come back up.
 - Data: see [Private data](#private-data). Trigger history (last fired), waiting-for-input state
-  and usage figures are kept in memory only. Older databases are migrated automatically.
+  and usage figures are kept in memory only.
 
 ## Layout
 
@@ -268,13 +343,15 @@ start.sh / stop.sh   run all services in the background
 auth/      better-auth server (src/index.ts): username + admin plugins, default admin, no sign-up
 backend/   FastAPI app (app/):
              main.py        API + websocket          sessions.py   terminal sessions (PTY, pyte screen)
+             store.py       .agentsproject files     inbox.py      inbox API + monitor
              files.py       project file browser API
+             apikeys.py     OpenRouter API keys (settings)
              headless.py    claude -p runs           scheduler.py  cron + prompt queue
-             triggers.py    agent-to-agent triggers  notify.py     ntfy, login check
+             triggers.py    after / watch / inbox    notify.py     ntfy, login check
              telemetry.py   --settings for agents    auth.py       session check against auth service
              statusline_hook.py, event_hook.py       hook commands run inside agent sessions
 web/       React + Ant Design UI (src/components): Dashboard, Board (React Flow), AgentCard,
-           Terminal (xterm.js), Transcript, FileBrowser + FileViewer, AgentDialog, ProjectDialog,
-           TriggerDialog, FolderPicker, UsageWidget, SettingsDialog, UsersDialog,
+           Terminal (xterm.js), Transcript, FileBrowser + FileViewer, InboxView, AgentDialog,
+           ProjectDialog, TriggerDialog, FolderPicker, UsageWidget, SettingsPage (+ ApiKeysCard, UsersSection),
            ChangePasswordDialog, Login, ErrorBoundary
 ```

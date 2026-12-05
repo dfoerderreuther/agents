@@ -5,8 +5,9 @@
   (permission prompt, question with options, plan approval; reported by the
   Notification hook and recognised on screen), the folder-trust dialog, optionally
   "finished and idle", and for headless agents a run that failed or had tools denied.
-  Per agent: notify_input "on", "off" or "auto" (only scheduled or triggered agents,
-  which run unattended). The text is deliberately neutral:
+  Per agent: notify_input "on", "off" or "auto" (only agents that are a trigger's
+  target, which run unattended).
+- New items in a project's inbox (see inbox.py). The text is deliberately neutral:
   only the agent's name and a link, never prompt content or tool details.
 - The claude CLI login is checked periodically; while it is missing, a reminder is
   sent every few hours.
@@ -21,7 +22,7 @@ import time
 
 import httpx
 
-from . import db
+from . import db, store
 from .config import PUBLIC_URL
 from .sessions import clean_env, manager
 
@@ -38,6 +39,7 @@ DEFAULTS = {
     "public_url": PUBLIC_URL,
     "login_check": True,
     "login_remind_h": 6,
+    "notify_inbox": True,   # new items in a project's inbox
 }
 WAIT_KINDS = {"permission_prompt", "elicitation_dialog"}  # Claude Code notification types
 LOGIN_CHECK_EVERY = 600
@@ -92,6 +94,19 @@ def _link(s: dict, agent_id: str | None = None) -> str:
     return f"{base}/?agent={agent_id}" if agent_id else f"{base}/"
 
 
+async def inbox_item(project: dict) -> None:
+    """A new inbox item. Neutral text: the project name and a link to its inbox, no file name."""
+    s = settings()
+    if not (s["enabled"] and s.get("notify_inbox", True)):
+        return
+    base = (s.get("public_url") or PUBLIC_URL).rstrip("/")
+    try:
+        await send("New inbox item", f'Project "{project["name"]}" has a new item for review.', f"{base}/?inbox={project['id']}", s)
+        log.info("notified: new inbox item in %s", project["name"])
+    except Exception as e:
+        log.warning("ntfy failed: %s", e)
+
+
 # --- agents waiting for input ------------------------------------------------------
 def on_notification(agent_id: str, ntype: str | None) -> None:
     kinds = WAIT_KINDS | ({"idle_prompt"} if settings()["notify_idle"] else set())
@@ -103,7 +118,7 @@ def wants(agent: dict) -> bool:
     mode = agent.get("notify_input") or "auto"
     if mode != "auto":
         return mode == "on"
-    return bool(agent.get("cron_enabled")) or any(t["target_id"] == agent["id"] for t in db.list_triggers())
+    return any(agent["id"] in t["target_ids"] for t in store.list_triggers() if t["enabled"])
 
 
 async def agent_needs_input(agent: dict, kind: str) -> None:
@@ -139,8 +154,8 @@ async def _check_waiting(s: dict) -> None:
         if p["sent"] or now - p["since"] < float(s.get("delay_s") or 0):
             continue
         p["sent"] = True
-        agent = db.get_agent(agent_id)
-        if not agent or not s["enabled"] or not wants(agent):
+        agent = store.get_agent(agent_id)
+        if not agent or agent["mode"] == "shell" or not s["enabled"] or not wants(agent):
             continue
         try:
             await send("Input required", f'Agent "{agent["name"]}" requires your input.', _link(s, agent_id), s)
