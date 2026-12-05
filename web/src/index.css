@@ -719,3 +719,38 @@ body {
     grid-template-columns: 1fr;
   }
 }
+.inbox-item-type {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-family: "JetBrains Mono Variable", ui-monospace, monospace;
+  color: #c9cfdb;
+  background: #1f2531;
+  font-weight: 400;
+}
+.inbox-type-card {
+  padding: 10px 12px;
+  border: 1px solid #252b37;
+  border-radius: 10px;
+  background: #0f1217;
+}
+.md-front-matter {
+  margin: 0 0 14px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.md-front-matter th,
+.md-front-matter td {
+  padding: 3px 12px 3px 0;
+  text-align: left;
+  vertical-align: top;
+  border: none;
+}
+.md-front-matter th {
+  color: #6b7385;
+  font-weight: 500;
+  font-family: "JetBrains Mono Variable", ui-monospace, monospace;
+}

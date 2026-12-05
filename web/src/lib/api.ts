@@ -142,15 +142,32 @@ export interface HistoryEntry {
 
 export interface InboxItem {
   name: string;
+  /** Item type (front matter `type:` or file name pattern); null: the inbox's default actions. */
+  type?: string | null;
   /** Relative to the project folder. */
   path: string;
   mtime: number;
   size: number;
 }
 
+export interface InboxAction {
+  name: string;
+  folder: string;
+}
+
+/** A kind of inbox item with its own actions, e.g. change-request: Approve / Backlog. */
+export interface InboxType {
+  name: string;
+  /** File name pattern, e.g. CR-*.md; an item's front matter `type:` wins. */
+  pattern: string;
+  actions: InboxAction[];
+}
+
 export interface InboxConfig {
   folder: string;
-  actions: { name: string; folder: string }[];
+  /** Actions for items without a type. */
+  actions: InboxAction[];
+  types?: InboxType[];
 }
 
 export interface NtfySettings {

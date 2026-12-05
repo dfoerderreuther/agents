@@ -317,6 +317,21 @@ With **"The agent starts the conversation"** (terminal agents) it opens the sess
 itself and asks for what it needs. A running session picks up a changed intro when restarted. The
 prompt (`prompt.md`) stays what the agent does when the Run button or a trigger starts it.
 
+### Inbox item types
+
+Different kinds of inbox items can have their own actions (**Settings → Inbox → Item types**), e.g.
+
+| Type | Pattern | Actions |
+|---|---|---|
+| change-request | `CR-*.md` | Approve → `inbox/approved`, Move to backlog → `backlog` |
+| change-log | | Install → `inbox/install` |
+
+An item's type is `type:` in its markdown front matter (`---\ntype: change-log\n---`), or else the first
+type whose file name pattern matches; items without a type get the default actions. The inbox shows the
+type on each item and filters by type; front matter is shown as a small table above the document. An
+action moves the file; to make it *do* something (e.g. install), add a watch trigger on the action's
+folder that runs a node.
+
 ## OpenRouter agents
 
 **New node → OpenRouter agent** (offered once an OpenRouter key exists under Settings → API keys,

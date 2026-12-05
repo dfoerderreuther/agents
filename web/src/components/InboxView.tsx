@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { App, Button, Empty, Flex, Tooltip, Typography } from "antd";
+import { App, Button, Empty, Flex, Tag, Tooltip, Typography } from "antd";
 import { CheckOutlined, FileMarkdownOutlined, FileOutlined, InboxOutlined } from "@ant-design/icons";
 import { api, type InboxItem, type Project } from "../lib/api";
 import { clockTime, relTime } from "../lib/format";
@@ -21,6 +21,7 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<string>("all"); // all | a type name | "" (items without a type)
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
 
@@ -64,8 +65,17 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
     }
   }
 
-  const actions = project.inbox.actions;
+  const types = project.inbox.types ?? [];
   const current = items?.find((i) => i.path === selected);
+  const typeOf = (name: string | null | undefined) => types.find((t) => t.name === name);
+  const actions = current?.type ? typeOf(current.type)?.actions ?? [] : project.inbox.actions;
+  const shown = items?.filter((i) => filter === "all" || (i.type ?? "") === filter);
+  // a filter that hides the selected item selects the first one it shows
+  useEffect(() => {
+    if (shown && selected && !shown.some((i) => i.path === selected)) setSelected(shown[0]?.path ?? null);
+  }, [filter, items]); // eslint-disable-line react-hooks/exhaustive-deps
+  const counts = new Map<string, number>();
+  for (const i of items ?? []) counts.set(i.type ?? "", (counts.get(i.type ?? "") ?? 0) + 1);
 
   if (error) return <Empty description={error} style={{ padding: 60 }} />;
 
@@ -95,13 +105,27 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {items ? `${items.length} item${items.length === 1 ? "" : "s"}` : "…"} · <code>{project.inbox.folder}</code>
           </Typography.Text>
+          {types.length > 0 && counts.size > 1 && (
+            <Flex wrap gap={4} style={{ marginTop: 8 }}>
+              {[
+                { value: "all", label: `All ${items?.length ?? 0}` },
+                ...types.filter((t) => counts.has(t.name)).map((t) => ({ value: t.name, label: `${t.name} ${counts.get(t.name)}` })),
+                ...(counts.has("") ? [{ value: "", label: `other ${counts.get("")}` }] : []),
+              ].map((o) => (
+                <Tag.CheckableTag key={o.value || "_other"} checked={filter === o.value} onChange={() => setFilter(o.value)} style={{ fontSize: 11.5 }}>
+                  {o.label}
+                </Tag.CheckableTag>
+              ))}
+            </Flex>
+          )}
         </div>
         <div className="inbox-items">
-          {items?.map((i) => (
+          {shown?.map((i) => (
             <button key={i.path} type="button" className={`inbox-item ${i.path === selected ? "selected" : ""}`} onClick={() => setSelected(i.path)}>
               {/\.(md|markdown)$/i.test(i.name) ? <FileMarkdownOutlined /> : <FileOutlined />}
               <span className="inbox-item-text">
                 <span className="inbox-item-name">{i.name.replace(/\.(md|markdown)$/i, "")}</span>
+                {i.type && <span className="inbox-item-type">{i.type}</span>}
                 <Tooltip title={new Date(i.mtime * 1000).toLocaleString()}>
                   <span className="inbox-item-date">{clockTime(i.mtime)} · {relTime(i.mtime)}</span>
                 </Tooltip>
@@ -112,9 +136,12 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
       </div>
       <div className="inbox-main">
         <Flex align="center" gap={8} wrap className="inbox-actions">
-          <Typography.Text strong ellipsis style={{ flex: 1, minWidth: 120 }}>{current?.name ?? ""}</Typography.Text>
-          {actions.length === 0 && onConfigure && (
-            <Button size="small" onClick={onConfigure}>Add inbox actions…</Button>
+          <Typography.Text strong ellipsis style={{ flex: 1, minWidth: 120 }}>
+            {current?.name ?? ""}
+            {current?.type && <span className="inbox-item-type" style={{ marginLeft: 8 }}>{current.type}</span>}
+          </Typography.Text>
+          {current && actions.length === 0 && onConfigure && (
+            <Button size="small" onClick={onConfigure}>{current.type ? `Add actions for ${current.type}…` : "Add inbox actions…"}</Button>
           )}
           {actions.map((a, n) => (
             <Tooltip key={a.name} title={dirty ? "Save or discard your changes first" : <>Move to <code>{a.folder}/</code></>}>

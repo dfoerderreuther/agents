@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, ColorPicker, Divider, Flex, Form, Input, Modal, Popconfirm, Segmented, Space, Typography } from "antd";
 import { DeleteOutlined, FolderOpenOutlined, GithubOutlined, LockOutlined, MinusCircleOutlined, PlusOutlined, RocketOutlined } from "@ant-design/icons";
-import { api, type InboxConfig, type Kickstart, type Project, type ProjectInput } from "../lib/api";
+import { api, type InboxAction, type InboxConfig, type InboxType, type Kickstart, type Project, type ProjectInput } from "../lib/api";
 import { SWATCHES, shortPath } from "../lib/format";
 import { MONO } from "../theme";
 import FolderPicker from "./FolderPicker";
@@ -60,8 +60,13 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
     const description = form.description?.trim() || null;
     try {
       if (project) {
-        const actions = inbox.actions.map((a) => ({ name: a.name.trim(), folder: a.folder.trim() })).filter((a) => a.name || a.folder);
-        onSaved(await api.updateProject(project.id, { name: form.name, color: form.color, description, inbox: { folder: inbox.folder.trim(), actions } }));
+        const clean = (as: InboxAction[]) => as.map((a) => ({ name: a.name.trim(), folder: a.folder.trim() })).filter((a) => a.name || a.folder);
+        const types = (inbox.types ?? [])
+          .map((t) => ({ name: t.name.trim(), pattern: t.pattern.trim(), actions: clean(t.actions) }))
+          .filter((t) => t.name || t.pattern || t.actions.length);
+        onSaved(await api.updateProject(project.id, {
+          name: form.name, color: form.color, description, inbox: { folder: inbox.folder.trim(), actions: clean(inbox.actions), types },
+        }));
       } else {
         if (kick) {
           localStorage.setItem("agents.assistant", "open"); // the assistant takes over in the new project
@@ -171,23 +176,33 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
             <Form.Item label="Inbox folder" extra="Agents or scripts put documents to review here (relative to the project folder).">
               <Input style={{ fontFamily: MONO }} value={inbox.folder} onChange={(e) => setInbox({ ...inbox, folder: e.target.value })} placeholder="inbox/open" />
             </Form.Item>
-            <Form.Item label="Inbox actions" style={{ marginBottom: 0 }} extra="Each action is a button in the inbox that moves the item to its folder. The first one is the main action.">
-              <Flex vertical gap={8}>
-                {inbox.actions.map((a, i) => (
-                  <Flex key={i} gap={8} align="center">
-                    <Input style={{ width: 150 }} maxLength={40} placeholder="Approve" value={a.name}
-                      onChange={(e) => setInbox({ ...inbox, actions: inbox.actions.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
-                    <Typography.Text type="secondary">→</Typography.Text>
-                    <Input style={{ flex: 1, fontFamily: MONO }} placeholder="inbox/approved" value={a.folder}
-                      onChange={(e) => setInbox({ ...inbox, actions: inbox.actions.map((x, j) => (j === i ? { ...x, folder: e.target.value } : x)) })} />
-                    <Button type="text" icon={<MinusCircleOutlined />} onClick={() => setInbox({ ...inbox, actions: inbox.actions.filter((_, j) => j !== i) })} />
-                  </Flex>
-                ))}
-                <Button type="dashed" icon={<PlusOutlined />} disabled={inbox.actions.length >= 12}
-                  onClick={() => setInbox({ ...inbox, actions: [...inbox.actions, { name: "", folder: "" }] })}>
-                  Add action
+            <Form.Item label="Item types" extra={<>Each type has its own actions. An item's type is <code>type:</code> in its
+              markdown front matter, or else the first type whose file name pattern matches (e.g. <code>CR-*.md</code>).</>}>
+              <Flex vertical gap={10}>
+                {(inbox.types ?? []).map((t, i) => {
+                  const setType = (patch: Partial<InboxType>) =>
+                    setInbox({ ...inbox, types: (inbox.types ?? []).map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+                  return (
+                    <div key={i} className="inbox-type-card">
+                      <Flex gap={8} align="center" style={{ marginBottom: 8 }}>
+                        <Input style={{ width: 190 }} maxLength={40} placeholder="change-request" value={t.name} onChange={(e) => setType({ name: e.target.value })} />
+                        <Input style={{ flex: 1, fontFamily: MONO }} maxLength={120} placeholder="file name pattern, e.g. CR-*.md (optional)" value={t.pattern}
+                          onChange={(e) => setType({ pattern: e.target.value })} />
+                        <Button type="text" icon={<MinusCircleOutlined />} onClick={() => setInbox({ ...inbox, types: (inbox.types ?? []).filter((_, j) => j !== i) })} />
+                      </Flex>
+                      <ActionsEditor actions={t.actions} onChange={(actions) => setType({ actions })} />
+                    </div>
+                  );
+                })}
+                <Button type="dashed" icon={<PlusOutlined />} disabled={(inbox.types ?? []).length >= 30}
+                  onClick={() => setInbox({ ...inbox, types: [...(inbox.types ?? []), { name: "", pattern: "", actions: [{ name: "", folder: "" }] }] })}>
+                  Add item type
                 </Button>
               </Flex>
+            </Form.Item>
+            <Form.Item label={(inbox.types ?? []).length ? "Actions for other items" : "Inbox actions"} style={{ marginBottom: 0 }}
+              extra="Each action is a button in the inbox that moves the item to its folder. The first one is the main action.">
+              <ActionsEditor actions={inbox.actions} onChange={(actions) => setInbox({ ...inbox, actions })} />
             </Form.Item>
           </>
         )}
@@ -230,5 +245,27 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
     >
       {body}
     </Modal>
+  );
+}
+
+/** Inbox actions: button name → folder the item moves to. */
+function ActionsEditor({ actions, onChange }: { actions: InboxAction[]; onChange: (a: InboxAction[]) => void }) {
+  return (
+    <Flex vertical gap={8}>
+      {actions.map((a, i) => (
+        <Flex key={i} gap={8} align="center">
+          <Input style={{ width: 150 }} maxLength={40} placeholder={i === 0 ? "Approve" : "Backlog"} value={a.name}
+            onChange={(e) => onChange(actions.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+          <Typography.Text type="secondary">→</Typography.Text>
+          <Input style={{ flex: 1, fontFamily: MONO }} placeholder={i === 0 ? "inbox/approved" : "backlog"} value={a.folder}
+            onChange={(e) => onChange(actions.map((x, j) => (j === i ? { ...x, folder: e.target.value } : x)))} />
+          <Button type="text" icon={<MinusCircleOutlined />} onClick={() => onChange(actions.filter((_, j) => j !== i))} />
+        </Flex>
+      ))}
+      <Button type="dashed" size="small" icon={<PlusOutlined />} disabled={actions.length >= 12} style={{ alignSelf: "flex-start" }}
+        onClick={() => onChange([...actions, { name: "", folder: "" }])}>
+        Add action
+      </Button>
+    </Flex>
   );
 }

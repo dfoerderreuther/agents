@@ -1,7 +1,7 @@
 """Project configuration stored in the project folder.
 
     <project>/.agentsproject/
-        project.yaml          name, color, description, paused, inbox (folder + actions)
+        project.yaml          name, color, description, paused, inbox (folder, actions, item types)
         board.yaml            board layout: node positions, groups, list order
         <node-slug>/
             config.yaml       kind: agent | shell | trigger, and its settings
@@ -138,7 +138,8 @@ def _load(project_id: str, folder: str, position: int) -> dict:
         description=cfg.get("description") or None,
         paused=_bool(cfg.get("paused")),
         inbox={"folder": str(inbox.get("folder") or DEFAULT_INBOX["folder"]).strip("/"),
-               "actions": [{"name": str(a["name"]), "folder": str(a["folder"]).strip("/")} for a in actions]},
+               "actions": [{"name": str(a["name"]), "folder": str(a["folder"]).strip("/")} for a in actions],
+               "types": _inbox_types(inbox.get("types"))},
     )
     try:
         board = _read_yaml(root / "board.yaml")
@@ -320,6 +321,18 @@ def poll() -> list[str]:
     for pid in changed:
         _notify(pid)
     return changed
+
+
+def _inbox_types(raw) -> list[dict]:
+    """Inbox item types: name, file name pattern (optional), own actions."""
+    out = []
+    for t in raw if isinstance(raw, list) else []:
+        if not isinstance(t, dict) or not t.get("name"):
+            continue
+        acts = [{"name": str(a["name"]), "folder": str(a["folder"]).strip("/")}
+                for a in (t.get("actions") or []) if isinstance(a, dict) and a.get("name") and a.get("folder")]
+        out.append({"name": str(t["name"]), "pattern": str(t.get("pattern") or ""), "actions": acts})
+    return out
 
 
 def _reload(project_id: str) -> dict:

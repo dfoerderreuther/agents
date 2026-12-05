@@ -229,9 +229,16 @@ class InboxAction(BaseModel):
     folder: str = Field(min_length=1, max_length=300)
 
 
+class InboxType(BaseModel):
+    name: str = Field(min_length=1, max_length=40)  # also matched against `type:` in an item's front matter
+    pattern: str = Field(default="", max_length=120)  # file name glob, e.g. CR-*.md
+    actions: list[InboxAction] = Field(default_factory=list, max_length=12)
+
+
 class InboxConfig(BaseModel):
     folder: str = Field(min_length=1, max_length=300)
-    actions: list[InboxAction] = Field(default_factory=list, max_length=12)
+    actions: list[InboxAction] = Field(default_factory=list, max_length=12)  # items without a type
+    types: list[InboxType] = Field(default_factory=list, max_length=30)
 
 
 class KickstartIn(BaseModel):
@@ -917,17 +924,31 @@ async def update_project(project_id: str, body: ProjectUpdate, _: dict = Depends
     if data.get("inbox") is not None:
         ib = data["inbox"]
         folder = _clean_rel(ib["folder"], "The inbox folder")
-        names, actions = set(), []
-        for a in ib["actions"]:
-            name = a["name"].strip()
-            if not name or name.lower() in names:
-                raise HTTPException(400, f"Inbox action names must be unique and not empty ({name!r})")
-            names.add(name.lower())
-            target = _clean_rel(a["folder"], f"The folder of '{name}'")
-            if target == folder:
-                raise HTTPException(400, f"'{name}' must move items out of the inbox folder")
-            actions.append({"name": name, "folder": target})
-        data["inbox"] = {"folder": folder, "actions": actions}
+
+        def clean_actions(raw: list[dict], where: str) -> list[dict]:
+            names, actions = set(), []
+            for a in raw:
+                name = a["name"].strip()
+                if not name or name.lower() in names:
+                    raise HTTPException(400, f"Inbox action names must be unique and not empty ({name!r}{where})")
+                names.add(name.lower())
+                target = _clean_rel(a["folder"], f"The folder of '{name}'{where}")
+                if target == folder:
+                    raise HTTPException(400, f"'{name}'{where} must move items out of the inbox folder")
+                actions.append({"name": name, "folder": target})
+            return actions
+
+        types, type_names = [], set()
+        for t in ib.get("types") or []:
+            tname = t["name"].strip()
+            if not tname or tname.lower() in type_names:
+                raise HTTPException(400, f"Inbox type names must be unique and not empty ({tname!r})")
+            type_names.add(tname.lower())
+            pattern = t["pattern"].strip()
+            if "/" in pattern or ".." in pattern:
+                raise HTTPException(400, f"The pattern of '{tname}' is a file name pattern, e.g. CR-*.md")
+            types.append({"name": tname, "pattern": pattern, "actions": clean_actions(t["actions"], f" in type {tname}")})
+        data["inbox"] = {"folder": folder, "actions": clean_actions(ib["actions"], ""), "types": types}
     project = store.update_project(project_id, data)
     if "paused" in data:
         log.info("project %s %s", project["name"], "paused" if project["paused"] else "activated")

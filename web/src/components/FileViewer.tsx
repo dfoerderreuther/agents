@@ -164,6 +164,7 @@ export default function FileViewer({ project, path, onDirty }: Props) {
           // remark-breaks: a single newline is a line break (like GitHub comments), so
           // line-per-item files such as lists of names don't collapse into one paragraph.
           previewOptions={{ remarkPlugins: [remarkBreaks], rehypePlugins: [[rehypeSanitize]] }}
+          components={{ preview: (source) => <MdPreview source={source} /> }}
         />
       </div>
     );
@@ -185,6 +186,36 @@ export default function FileViewer({ project, path, onDirty }: Props) {
     <div className="fb-viewer">
       {header}
       <div className="fb-viewer-body">{body}</div>
+    </div>
+  );
+}
+
+/** Front matter (--- key: value ---) shown as a small table above the rendered markdown. */
+function splitFrontMatter(source: string): { meta: [string, string][]; body: string } {
+  const m = source.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+  if (!m) return { meta: [], body: source };
+  const meta: [string, string][] = [];
+  for (const line of m[1].split(/\r?\n/)) {
+    const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (kv) meta.push([kv[1], kv[2].replace(/^['"]|['"]$/g, "")]);
+  }
+  return { meta, body: source.slice(m[0].length) };
+}
+
+function MdPreview({ source }: { source: string }) {
+  const { meta, body } = splitFrontMatter(source);
+  return (
+    <div className="wmde-markdown-var">
+      {meta.length > 0 && (
+        <table className="md-front-matter">
+          <tbody>
+            {meta.map(([k, v]) => (
+              <tr key={k}><th>{k}</th><td>{v}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <MDEditor.Markdown source={body} remarkPlugins={[remarkBreaks]} rehypePlugins={[[rehypeSanitize]]} style={{ background: "transparent" }} />
     </div>
   );
 }
