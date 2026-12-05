@@ -13,7 +13,7 @@ import hmac
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, field_validator
 
-from . import apikeys, db, files, git, history, inbox, notify, store, telemetry, triggers
+from . import apikeys, assistant, db, files, git, history, inbox, kickstart, notify, store, telemetry, triggers
 from .auth import require_user, ws_user
 from .config import FS_ROOT
 from .headless import PERMISSION_MODES, build_argv, headless
@@ -45,6 +45,7 @@ async def lifespan(_: FastAPI):
     store.init()
     store.on_change(sync_schedules)
     telemetry.write_settings()
+    assistant.write_mcp_config()
     scheduler.start()
     sync_schedules()
     for node in store.list_agents():
@@ -231,12 +232,18 @@ class InboxConfig(BaseModel):
     actions: list[InboxAction] = Field(default_factory=list, max_length=12)
 
 
+class KickstartIn(BaseModel):
+    type: str = Field(min_length=1, max_length=40)
+    params: dict[str, str] = Field(default_factory=dict)
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     color: str = "#d4ff5c"
     folder: str
     description: str | None = Field(default=None, max_length=5000)
     create_folder: bool = False
+    kickstart: KickstartIn | None = None  # fill the folder (e.g. git clone), then the assistant sets it up
 
     @field_validator("color")
     @classmethod
@@ -490,6 +497,48 @@ async def project_history(project_id: str, limit: int = 300, _: dict = Depends(r
     entries = [e | {"node_id": n["id"]} for n in nodes for e in history.read(n["id"], limit)]
     entries.sort(key=lambda e: (e["end"] is None, e["at"]), reverse=True)
     return {"entries": entries[:limit]}
+
+
+# --- configuration assistant (chat panel) -------------------------------------------------
+def _assistant_project(project_id: str) -> dict:
+    p = store.get_project(project_id)
+    if not p:
+        raise HTTPException(404, "Project not found")
+    return p
+
+
+@app.get("/api/projects/{project_id}/assistant")
+async def assistant_transcript(project_id: str, after: int = 0, user: dict = Depends(require_user)):
+    _assistant_project(project_id)
+    r = assistant.runner(user["id"], project_id)
+    return {"entries": r.since(after), "seq": r.seq, "runtime": r.runtime()}
+
+
+@app.post("/api/projects/{project_id}/assistant")
+async def assistant_send(project_id: str, body: PromptIn, user: dict = Depends(require_user)):
+    _assistant_project(project_id)
+    if not (body.text or "").strip():
+        raise HTTPException(400, "Empty message")
+    task = asyncio.create_task(assistant.send(user["id"], project_id, body.text.strip()))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/assistant/cancel")
+async def assistant_cancel(project_id: str, user: dict = Depends(require_user)):
+    _assistant_project(project_id)
+    await assistant.runner(user["id"], project_id).cancel()
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/assistant/reset")
+async def assistant_reset(project_id: str, user: dict = Depends(require_user)):
+    """New conversation: forget the claude session and clear the chat."""
+    _assistant_project(project_id)
+    await assistant.runner(user["id"], project_id).cancel()
+    assistant.reset(user["id"], project_id)
+    return {"ok": True}
 
 
 # --- headless agents --------------------------------------------------------------
@@ -800,10 +849,36 @@ async def list_projects(_: dict = Depends(require_user)):
 
 
 @app.post("/api/projects", status_code=201)
-async def create_project(body: ProjectCreate, _: dict = Depends(require_user)):
+async def create_project(body: ProjectCreate, user: dict = Depends(require_user)):
     data = body.model_dump()
-    folder = resolve_project_folder(data.pop("folder"), data.pop("create_folder"))
-    return _project_out(store.create_project(folder, data))
+    ks = data.pop("kickstart")
+    if not ks:
+        folder = resolve_project_folder(data.pop("folder"), data.pop("create_folder"))
+        return _project_out(store.create_project(folder, data))
+    # Kick start: the folder is new (or empty); prepare fills it, then the assistant takes over.
+    data.pop("create_folder")
+    p = inside_root(data.pop("folder"))
+    if p == FS_ROOT or not p.parent.is_dir():
+        raise HTTPException(400, "Pick a folder inside an existing folder")
+    for other in store.list_projects():
+        if Path(other["folder"]).resolve() == p:
+            raise HTTPException(409, f"Project '{other['name']}' already uses this folder")
+    try:
+        await kickstart.prepare(ks["type"], ks["params"], p)
+        prompt, shown = kickstart.task(ks["type"], ks["params"], {"folder": str(p)})
+    except kickstart.KickstartError as e:
+        raise HTTPException(400, str(e))
+    project = store.create_project(str(p), data)
+    task = asyncio.create_task(assistant.send(user["id"], project["id"], prompt, shown=shown))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return _project_out(project)
+
+
+@app.get("/api/kickstarts")
+async def list_kickstarts(_: dict = Depends(require_user)):
+    """Kick starts for new projects: id, title, description, form fields."""
+    return {"kickstarts": kickstart.KICKSTARTS}
 
 
 def _clean_rel(path: str, what: str) -> str:

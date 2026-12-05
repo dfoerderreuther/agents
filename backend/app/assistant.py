@@ -1,0 +1,89 @@
+"""Configuration assistant: the chat panel next to a project's board.
+
+Each message runs `claude -p` in the project folder with only the agents MCP server
+(app/mcp_server.py) and read-only file tools, so it can read the project and create, change
+and run nodes and triggers through the validated API, but not edit files or run commands.
+One conversation per user and project; it continues across messages until reset.
+"""
+
+import asyncio
+import json
+import re
+import shlex
+import sys
+from pathlib import Path
+
+from . import db, store
+from .auth import mcp_token
+from .config import API_PORT, ROOT
+from .headless import headless
+
+MCP_CONFIG = ROOT / "backend" / ".runtime" / "mcp.json"
+ALLOWED_TOOLS = "mcp__agents Read Glob Grep"
+
+SYSTEM = """You are the configuration assistant of the "agents" console, shown in a panel next to the board of
+the project "{name}" (id {id}, folder {folder}). The user builds automations here: nodes (Claude agents,
+OpenRouter agents for text/image/video, shell jobs and services) and triggers (after a node finishes, on a
+schedule, when files change, when an inbox item arrives) that prompt or start other nodes.
+
+Use the agents MCP tools to look at and change this project; you may read files in the project folder to
+understand it. You cannot edit files or run commands yourself: nodes do the work.
+- Look before you change: get_project first. Refer to nodes by name.
+- Prefer small, clear setups. A node's prompt.md says what it does; a trigger only needs its own prompt to
+  build one from the event (e.g. "{{last_line}}" of the file the source wrote).
+- Ask before deleting anything, and before running nodes that cost money or take long (OpenRouter image and
+  video generation, long agent runs), unless the user asked for exactly that.
+- Answer briefly, in the user's language. After changes, say in one or two lines what you set up."""
+
+
+def write_mcp_config() -> Path:
+    """The MCP server definition handed to claude with --mcp-config (written at startup)."""
+    mcp_token()  # make sure the token file exists before the server needs it
+    cfg = {"mcpServers": {"agents": {
+        "command": sys.executable,
+        "args": ["-m", "app.mcp_server"],
+        "env": {"PYTHONPATH": str(ROOT / "backend"), "AGENTS_API_URL": f"http://127.0.0.1:{API_PORT}"},
+    }}}
+    MCP_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    MCP_CONFIG.write_text(json.dumps(cfg, indent=2))
+    return MCP_CONFIG
+
+
+def runner_id(user_id: str, project_id: str) -> str:
+    return "assistant-" + re.sub(r"[^A-Za-z0-9_-]", "", f"{user_id}-{project_id}")[:80]
+
+
+def agent_for(user_id: str, project: dict) -> dict:
+    """A pseudo agent for the headless runner."""
+    rid = runner_id(user_id, project["id"])
+    system = SYSTEM.format(name=project["name"], id=project["id"], folder=project["folder"])
+    command = shlex.join(["claude", "--mcp-config", str(MCP_CONFIG), "--strict-mcp-config", "--append-system-prompt", system])
+    return {
+        "id": rid, "name": "assistant", "assistant": True, "project_id": project["id"],
+        "home_dir": project["folder"], "workdir": ".", "command": command, "model": None,
+        "permission_mode": "dontAsk", "allowed_tools": ALLOWED_TOOLS, "keep_conversation": True,
+        "claude_session": db.get_state(rid, "claude_session"),
+    }
+
+
+def runner(user_id: str, project_id: str):
+    return headless.get(runner_id(user_id, project_id))
+
+
+_locks: dict[str, asyncio.Lock] = {}
+
+
+async def send(user_id: str, project_id: str, text: str, shown: str | None = None) -> str:
+    """One message; messages sent while a run is going wait for it (one conversation)."""
+    lock = _locks.setdefault(runner_id(user_id, project_id), asyncio.Lock())
+    async with lock:
+        project = store.get_project(project_id)
+        if not project:
+            return "failed: project not found"
+        return await runner(user_id, project_id).run(agent_for(user_id, project), text, "kick start" if shown else "you", shown=shown)
+
+
+def reset(user_id: str, project_id: str) -> None:
+    rid = runner_id(user_id, project_id)
+    db.set_state(rid, "claude_session", None)
+    runner(user_id, project_id).clear()

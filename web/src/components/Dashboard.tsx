@@ -37,6 +37,7 @@ import AgentDialog from "./AgentDialog";
 import Board from "./Board";
 import TriggerDialog from "./TriggerDialog";
 import InboxView from "./InboxView";
+import AssistantPanel from "./AssistantPanel";
 import ProjectHistory from "./ProjectHistory";
 import type { TriggerInput } from "../lib/api";
 import ProjectDialog from "./ProjectDialog";
@@ -271,6 +272,57 @@ export default function Dashboard({ user, onUserChanged }: Props) {
       </Dropdown>
     );
 
+  // Configuration content: empty state, board or list (the assistant panel sits next to it)
+  const shownNodes = visible ?? [];
+  const configView = shownNodes.length === 0 && visibleTriggers.length === 0 ? (
+    <Empty
+      style={{ padding: "60px 0", border: "1px dashed #252b37", borderRadius: 12 }}
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={
+        <>
+          <div>No nodes {current ? "in this project" : ""} yet</div>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {current ? `Nodes work in ${shortPath(current.folder, fsRoot)} or a subfolder of it.` : "Create a project first, then add nodes to it."}
+          </Typography.Text>
+        </>
+      }
+    >
+      {targetProject && <Button icon={<PlusOutlined />} onClick={() => setEditing("agent")}>New agent</Button>}
+    </Empty>
+  ) : mode === "board" || !current ? (
+    <Board
+      agents={shownNodes}
+      triggers={triggers}
+      groups={groups}
+      scope={effectiveView === "all" ? { kind: "all" } : { kind: "project", id: effectiveView }}
+      onChanged={refresh}
+      projectById={projectById}
+      fsRoot={fsRoot}
+      showProject={effectiveView === "all"}
+      onOpen={(a) => setDetailId(a.id)}
+      onOpenTrigger={(t) => setTriggerEdit({ trigger: t, projectId: t.project_id })}
+      onConnect={(sourceId, targetId, at) => {
+        const src = agentById.get(sourceId);
+        if (src) setTriggerEdit({ projectId: src.project_id, initial: { when: "after", source_id: sourceId, target_ids: [targetId], board_x: at.x, board_y: at.y } });
+      }}
+    />
+  ) : (
+    <div className="agent-grid">
+      {shownNodes.map((a) => (
+        <AgentCard
+          key={a.id}
+          agent={a}
+          project={projectById.get(a.project_id)}
+          showProject={false}
+          fsRoot={fsRoot}
+          onChange={refresh}
+          onEdit={() => setEditing(a)}
+          onToggle={() => setCollapsed(a, !a.collapsed)}
+        />
+      ))}
+    </div>
+  );
+
   const menuItems: MenuProps["items"] = [
     ...(collab ? [] : [{ key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All nodes" count={global.total} busy={global.busy} /> }]),
     {
@@ -503,7 +555,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                   />
                 )}
 
-                <div className={`tab-body ${current && tab === "config" && mode === "list" ? "tab-body-scroll" : ""}`}>
+                <div className={`tab-body ${!current && mode === "list" ? "tab-body-scroll" : ""}`}>
                 {collab && !current ? (
                   <Empty style={{ padding: 60 }} description={projects.length ? "Pick a project on the left to see its inbox." : "No projects yet."} />
                 ) : current && shownTab === "inbox" ? (
@@ -525,54 +577,12 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                   <FileBrowser key={current.id} project={current} />
                 ) : current && tab === "history" ? (
                   <ProjectHistory projectId={current.id} agents={visible} triggers={visibleTriggers} />
-                ) : visible.length === 0 && visibleTriggers.length === 0 ? (
-                  <Empty
-                    style={{ padding: "60px 0", border: "1px dashed #252b37", borderRadius: 12 }}
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={
-                      <>
-                        <div>No nodes {current ? "in this project" : ""} yet</div>
-                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          {current ? `Nodes work in ${shortPath(current.folder, fsRoot)} or a subfolder of it.` : "Create a project first, then add nodes to it."}
-                        </Typography.Text>
-                      </>
-                    }
-                  >
-                    {targetProject && <Button icon={<PlusOutlined />} onClick={() => setEditing("agent")}>New agent</Button>}
-                  </Empty>
-                ) : mode === "board" || !current ? (
-                  <Board
-                    agents={visible}
-                    triggers={triggers}
-                    groups={groups}
-                    scope={effectiveView === "all" ? { kind: "all" } : { kind: "project", id: effectiveView }}
-                    onChanged={refresh}
-                    projectById={projectById}
-                    fsRoot={fsRoot}
-                    showProject={effectiveView === "all"}
-                    onOpen={(a) => setDetailId(a.id)}
-                    onOpenTrigger={(t) => setTriggerEdit({ trigger: t, projectId: t.project_id })}
-                    onConnect={(sourceId, targetId, at) => {
-                      const src = agentById.get(sourceId);
-                      if (src) setTriggerEdit({ projectId: src.project_id, initial: { when: "after", source_id: sourceId, target_ids: [targetId], board_x: at.x, board_y: at.y } });
-                    }}
-                  />
-                ) : (
-                  <div className="agent-grid">
-                    {visible.map((a) => (
-                      <AgentCard
-                        key={a.id}
-                        agent={a}
-                        project={projectById.get(a.project_id)}
-                        showProject={false}
-                        fsRoot={fsRoot}
-                        onChange={refresh}
-                        onEdit={() => setEditing(a)}
-                        onToggle={() => setCollapsed(a, !a.collapsed)}
-                      />
-                    ))}
+                ) : current ? (
+                  <div className="config-split">
+                    <div className={`config-main ${mode === "list" ? "config-main-scroll" : ""}`}>{configView}</div>
+                    <AssistantPanel key={current.id} project={current} available={providers.claude} onChanged={refresh} />
                   </div>
-                )}
+                ) : configView}
                 </div>
               </>
             )

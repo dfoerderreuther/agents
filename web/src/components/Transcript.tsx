@@ -77,7 +77,6 @@ export default function Transcript({ agent, onChange }: Props) {
     }
   }
 
-  const results = new Map(entries.filter((e) => e.kind === "tool_result").map((e) => [(e as { id: string }).id, e]));
 
   return (
     <div className="hl">
@@ -103,69 +102,7 @@ export default function Transcript({ agent, onChange }: Props) {
             </div>
           </div>
         )}
-        {entries.map((e) => {
-          switch (e.kind) {
-            case "prompt":
-              return (
-                <div key={e.seq} className="hl-prompt" style={{ borderColor: agent.color }}>
-                  <div className="hl-meta">
-                    {clockTime(e.at)} · {e.source === "manual" ? "you" : e.source}
-                    {openrouter ? "" : e.resumed ? " · continues conversation" : " · new conversation"}
-                  </div>
-                  <div className="hl-text">{e.text}</div>
-                </div>
-              );
-            case "text":
-              return <div key={e.seq} className="hl-text hl-reply">{e.text}</div>;
-            case "tool": {
-              const r = results.get(e.id) as Extract<TranscriptEntry, { kind: "tool_result" }> | undefined;
-              return (
-                <details key={e.seq} className="hl-tool">
-                  <summary>
-                    <ToolOutlined style={{ color: r?.error ? C.dead : C.muted }} /> <b>{e.name}</b>{" "}
-                    <span className="hl-tool-input">{summarize(e.input)}</span>
-                  </summary>
-                  <pre>{e.input}</pre>
-                  {r && <pre className={r.error ? "err" : undefined}>{r.text || "(no output)"}</pre>}
-                </details>
-              );
-            }
-            case "tool_result":
-              return null;
-            case "result":
-              return (
-                <div key={e.seq} className="hl-result" style={{ color: e.ok ? C.idle : C.dead }}>
-                  {e.ok ? <CheckCircleFilled /> : <CloseCircleFilled />} {e.ok ? "done" : e.subtype}
-                  {e.duration_ms != null && <span> · {(e.duration_ms / 1000).toFixed(1)}s</span>}
-                  {e.turns != null && <span> · {e.turns} turns</span>}
-                  {e.cost_usd != null && <span> · ${e.cost_usd.toFixed(3)}</span>}
-                  {e.denied.length > 0 && (
-                    <Tooltip title="Not allowed by the agent's permission mode / allowed tools. Adjust them in Configure.">
-                      <span style={{ color: C.busy }}> · denied: {[...new Set(e.denied)].join(", ")}</span>
-                    </Tooltip>
-                  )}
-                </div>
-              );
-            case "error":
-              return <div key={e.seq} className="hl-error">{e.text}</div>;
-            case "info":
-              return <div key={e.seq} className="hl-meta">{e.text}</div>;
-            case "file": {
-              const url = api.rawUrl(agent.project_id, e.path);
-              return (
-                <div key={e.seq} className="hl-file">
-                  {e.mime.startsWith("image/") && e.mime !== "image/svg+xml" ? (
-                    <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={e.path} /></a>
-                  ) : e.mime.startsWith("video/") ? (
-                    <video src={url} controls preload="metadata" />
-                  ) : null}
-                  <a className="mono" href={api.rawUrl(agent.project_id, e.path, true)}>{e.path}</a>
-                  <span className="hl-meta"> · {(e.size / 1024).toFixed(e.size < 10240 ? 1 : 0)} KB</span>
-                </div>
-              );
-            }
-          }
-        })}
+        <TranscriptEntries entries={entries} color={agent.color} projectId={agent.project_id} conversation={!openrouter} />
         {busy && <div className="hl-meta hl-working" style={{ color: agent.color }}>working…</div>}
       </div>
       <Flex gap={8} align="flex-end" className="hl-input">
@@ -210,4 +147,87 @@ function summarize(input: string): string {
   } catch {
     return input.slice(0, 120);
   }
+}
+
+/** Prompts, replies, tool calls, files and results of headless runs (agents and the assistant). */
+export function TranscriptEntries({ entries, color, projectId, conversation = true }: {
+  entries: TranscriptEntry[];
+  color: string;
+  projectId: string;
+  /** Show "new / continues conversation" on prompts. */
+  conversation?: boolean;
+}) {
+  const results = new Map(entries.filter((e) => e.kind === "tool_result").map((e) => [(e as { id: string }).id, e]));
+  return (
+    <>
+        {entries.map((e) => {
+          switch (e.kind) {
+            case "prompt":
+              return (
+                <div key={e.seq} className="hl-prompt" style={{ borderColor: color }}>
+                  <div className="hl-meta">
+                    {clockTime(e.at)} · {e.source === "manual" ? "you" : e.source}
+                    {!conversation ? "" : e.resumed ? " · continues conversation" : " · new conversation"}
+                  </div>
+                  <div className="hl-text">{e.text}</div>
+                </div>
+              );
+            case "text":
+              return <div key={e.seq} className="hl-text hl-reply">{e.text}</div>;
+            case "tool": {
+              const r = results.get(e.id) as Extract<TranscriptEntry, { kind: "tool_result" }> | undefined;
+              return (
+                <details key={e.seq} className="hl-tool">
+                  <summary>
+                    <ToolOutlined style={{ color: r?.error ? C.dead : C.muted }} /> <b>{toolName(e.name)}</b>{" "}
+                    <span className="hl-tool-input">{summarize(e.input)}</span>
+                  </summary>
+                  <pre>{e.input}</pre>
+                  {r && <pre className={r.error ? "err" : undefined}>{r.text || "(no output)"}</pre>}
+                </details>
+              );
+            }
+            case "tool_result":
+              return null;
+            case "result":
+              return (
+                <div key={e.seq} className="hl-result" style={{ color: e.ok ? C.idle : C.dead }}>
+                  {e.ok ? <CheckCircleFilled /> : <CloseCircleFilled />} {e.ok ? "done" : e.subtype}
+                  {e.duration_ms != null && <span> · {(e.duration_ms / 1000).toFixed(1)}s</span>}
+                  {e.turns != null && <span> · {e.turns} turns</span>}
+                  {e.cost_usd != null && <span> · ${e.cost_usd.toFixed(3)}</span>}
+                  {e.denied.length > 0 && (
+                    <Tooltip title="Not allowed by the agent's permission mode / allowed tools. Adjust them in Configure.">
+                      <span style={{ color: C.busy }}> · denied: {[...new Set(e.denied)].join(", ")}</span>
+                    </Tooltip>
+                  )}
+                </div>
+              );
+            case "error":
+              return <div key={e.seq} className="hl-error">{e.text}</div>;
+            case "info":
+              return <div key={e.seq} className="hl-meta">{e.text}</div>;
+            case "file": {
+              const url = api.rawUrl(projectId, e.path);
+              return (
+                <div key={e.seq} className="hl-file">
+                  {e.mime.startsWith("image/") && e.mime !== "image/svg+xml" ? (
+                    <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={e.path} /></a>
+                  ) : e.mime.startsWith("video/") ? (
+                    <video src={url} controls preload="metadata" />
+                  ) : null}
+                  <a className="mono" href={api.rawUrl(projectId, e.path, true)}>{e.path}</a>
+                  <span className="hl-meta"> · {(e.size / 1024).toFixed(e.size < 10240 ? 1 : 0)} KB</span>
+                </div>
+              );
+            }
+          }
+        })}
+    </>
+  );
+}
+
+/** mcp__agents__create_node -> create_node */
+function toolName(name: string): string {
+  return name.startsWith("mcp__") ? name.split("__").slice(2).join("__") || name : name;
 }

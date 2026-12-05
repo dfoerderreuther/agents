@@ -7,6 +7,14 @@ export type OpenRouterOutput = "text" | "image" | "video";
 /** One run per prompt with a transcript instead of a terminal. */
 export const runsPerPrompt = (a: { mode: AgentMode }) => a.mode === "headless" || a.mode === "openrouter";
 
+/** A way to start a new project (e.g. from a GitHub repository); the assistant then sets it up. */
+export interface Kickstart {
+  id: string;
+  title: string;
+  description: string;
+  fields: { name: string; label: string; placeholder?: string }[];
+}
+
 export interface OpenRouterModel {
   id: string;
   name: string;
@@ -306,6 +314,11 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 
 export const api = {
   me: () => request<{ fs_root: string; shell: string; providers: { claude: boolean; openrouter: boolean }; openrouter_keys: string[] }>("GET", "/api/me"),
+  assistant: (project: string, after = 0) =>
+    request<{ entries: TranscriptEntry[]; seq: number; runtime: Agent["runtime"] }>("GET", `/api/projects/${project}/assistant?after=${after}`),
+  assistantSend: (project: string, text: string) => request<{ ok: boolean }>("POST", `/api/projects/${project}/assistant`, { text }),
+  assistantCancel: (project: string) => request<{ ok: boolean }>("POST", `/api/projects/${project}/assistant/cancel`),
+  assistantReset: (project: string) => request<{ ok: boolean }>("POST", `/api/projects/${project}/assistant/reset`),
   previewTrigger: (data: { project_id: string; when: string; source_id: string | null; pattern: string; prompt: string }) =>
     request<{ prompt: string; file: string | null; needs_file: boolean }>("POST", "/api/triggers/preview", data),
   openRouterModels: (output: OpenRouterOutput) =>
@@ -373,7 +386,9 @@ export const api = {
   updateGroup: (id: string, data: Partial<Omit<BoardGroup, "id" | "project_id">>) => request<BoardGroup>("PATCH", `/api/groups/${id}`, data),
   removeGroup: (id: string) => request<void>("DELETE", `/api/groups/${id}`),
   projects: () => request<Project[]>("GET", "/api/projects"),
-  createProject: (data: ProjectInput) => request<Project>("POST", "/api/projects", data),
+  createProject: (data: ProjectInput & { kickstart?: { type: string; params: Record<string, string> } }) =>
+    request<Project>("POST", "/api/projects", data),
+  kickstarts: () => request<{ kickstarts: Kickstart[] }>("GET", "/api/kickstarts"),
   updateProject: (id: string, data: ProjectUpdate) => request<Project>("PATCH", `/api/projects/${id}`, data),
   removeProject: (id: string) => request<void>("DELETE", `/api/projects/${id}`),
   fsList: (path?: string, base?: string) => {

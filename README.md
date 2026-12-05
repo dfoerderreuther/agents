@@ -259,6 +259,38 @@ and *New conversation*.
 - Headless runs don't report the 5h/7d usage figures (the status line only runs interactively).
   They are still counted in the account-wide figures the next terminal agent reports.
 
+## Assistant and MCP server
+
+The **Configuration** tab has a chat panel on the right (collapsible): ask Claude about the project
+or have it set things up ("add a schedule that runs report every weekday at 8:00", "connect names to a
+new OpenRouter image node"). Changes appear on the board while it works. Each message runs `claude -p`
+in the project folder with only the agents MCP server and read-only file tools (Read, Glob, Grep): it
+can read the project and change the configuration through the API, but not edit files or run
+commands. One conversation per user and project; **+** starts a new one. Needs the claude login.
+
+The MCP server (`backend/app/mcp_server.py`, stdio) has tools to list and read projects, create,
+change, delete and run nodes and triggers, fire triggers, read history and transcripts, preview
+trigger prompts and list OpenRouter models. It calls the backend's own API with the token in
+`backend/.runtime/mcp-token` (created at start, mode 600, accepted only from 127.0.0.1) and acts as
+a regular user (no settings, no users). To use it from your own Claude Code on the same machine:
+
+```bash
+claude mcp add agents -e PYTHONPATH=$PWD/backend -- $PWD/backend/.venv/bin/python -m app.mcp_server
+```
+
+### Project kick start
+
+**New project → Start: GitHub repository**: enter a repository address (https or `git@github.com:`,
+`…/tree/main` links work too) and where the project folder goes. The server clones it into a new folder
+(no prompts; private repositories need git access on the server), creates the project and hands the
+assistant a kick-start task: analyse the code (README, manifests, scripts, CI, tests), then create a first
+set of nodes without running them: `install`, `build`, `test` (shell jobs), `run` (shell service), a
+Claude agent `developer` whose prompt describes the project, and the loop: after developer → build →
+test. The project opens with the assistant panel, so you can follow along and refine the setup.
+
+Kick starts live in `backend/app/kickstart.py` (form fields, prepare step, assistant task); further ones
+(e.g. website templates) are new entries there.
+
 ## OpenRouter agents
 
 **New node → OpenRouter agent** (offered once an OpenRouter key exists under Settings → API keys,
@@ -394,11 +426,13 @@ backend/   FastAPI app (app/):
              files.py       project file browser API
              apikeys.py     OpenRouter API keys      openrouter.py OpenRouter agents (models, runs)
              headless.py    claude -p runs           scheduler.py  cron + prompt queue
+             assistant.py   chat panel (claude -p)   mcp_server.py MCP tools for the configuration
+             kickstart.py   project kick starts (GitHub clone + setup task)
              triggers.py    after / watch / inbox    notify.py     ntfy, login check
              telemetry.py   --settings for agents    auth.py       session check against auth service
              statusline_hook.py, event_hook.py       hook commands run inside agent sessions
 web/       React + Ant Design UI (src/components): Dashboard, Board (React Flow), AgentCard,
-           Terminal (xterm.js), Transcript, FileBrowser + FileViewer, InboxView, AgentDialog (+ OpenRouterFields),
+           Terminal (xterm.js), Transcript, FileBrowser + FileViewer, InboxView, AgentDialog (+ OpenRouterFields), AssistantPanel,
            ProjectDialog, TriggerDialog, FolderPicker, UsageWidget, SettingsPage (+ ApiKeysCard, UsersSection),
            ChangePasswordDialog, Login, ErrorBoundary
 ```

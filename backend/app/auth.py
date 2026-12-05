@@ -5,7 +5,10 @@ service's /get-session endpoint and cache the answer briefly.
 """
 
 import asyncio
+import hmac
+import os
 import re
+import secrets
 import time
 from pathlib import Path
 
@@ -90,7 +93,38 @@ async def _collaborator_gate(request: Request) -> None:
     raise HTTPException(403, "Collaborators can only work in the inbox")
 
 
+# The MCP server (app/mcp_server.py) calls this API with a token from a file only the
+# local user can read. It acts as a regular user (no settings, no user management).
+MCP_TOKEN_FILE = Path(__file__).resolve().parents[1] / ".runtime" / "mcp-token"
+MCP_USER = {"id": "mcp", "name": "MCP", "username": "mcp", "role": "user"}
+
+
+def mcp_token() -> str:
+    try:
+        token = MCP_TOKEN_FILE.read_text().strip()
+        if len(token) >= 32:
+            return token
+    except FileNotFoundError:
+        pass
+    MCP_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(32)
+    fd = os.open(MCP_TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token + "\n")
+    return token
+
+
+def _mcp_user(request: Request) -> dict | None:
+    sent = request.headers.get("x-agents-mcp-token")
+    if not sent or request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
+        return None
+    return MCP_USER if hmac.compare_digest(sent, mcp_token()) else None
+
+
 async def require_user(request: Request) -> dict:
+    mcp = _mcp_user(request)
+    if mcp:
+        return mcp
     user = await _lookup(request.headers.get("cookie", ""))
     if not user:
         raise HTTPException(401, "Not authenticated")

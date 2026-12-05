@@ -157,9 +157,13 @@ class Runner:
         return ev.get("session_id")
 
     # --- run ----------------------------------------------------------------
-    async def run(self, agent: dict, prompt: str, source: str) -> str:
+    async def run(self, agent: dict, prompt: str, source: str, shown: str | None = None) -> str:
+        """shown: what the transcript shows instead of a long prompt (e.g. a kick-start task)."""
         from . import triggers  # circular: triggers -> scheduler -> headless
 
+        # The configuration assistant (assistant.py) uses this runner too: it is no node,
+        # so no history, triggers or notifications, and its session id lives in its own state.
+        quiet = bool(agent.get("assistant"))
         keep = agent.get("keep_conversation", True)
         resume_id = agent.get("claude_session") if keep else None
         new_id = None if resume_id else str(uuid.uuid4())
@@ -172,13 +176,14 @@ class Runner:
             self.add("error", text="Working folder does not exist")
             return "failed: working folder does not exist"
 
-        self.add("prompt", text=prompt, source=source, resumed=bool(resume_id))
+        self.add("prompt", text=shown or prompt, source=source, resumed=bool(resume_id))
         shell = os.environ.get("SHELL") or "/bin/zsh"
         env = clean_env() | {"AGENT_ID": agent["id"], "AGENT_NAME": agent["name"]}
         self.cancelled = False
         self.started_at = time.time()
         self.exit_code = None
-        triggers.on_turn_start(agent["id"])
+        if not quiet:
+            triggers.on_turn_start(agent["id"])
         session_id = None
         stderr_tail: list[str] = []
         try:
@@ -214,7 +219,8 @@ class Runner:
         except Exception as e:  # spawn failure etc.
             log.exception("headless run for %s failed", agent["name"])
             self.add("error", text=f"{type(e).__name__}: {e}")
-            history.end(agent["id"], f"failed: {e}")
+            if not quiet:
+                history.end(agent["id"], f"failed: {e}")
             return f"failed: {e}"
         finally:
             self.proc = None
@@ -229,6 +235,11 @@ class Runner:
             self.add("error", text=detail)
             result = f"failed: {stderr_tail[-1] if stderr_tail else f'exit code {self.exit_code}'}"
         denied = any(e["kind"] == "result" and e.get("denied") for e in self.entries[-50:] if e["at"] >= self.started_at)
+        if quiet:
+            if keep and session_id and session_id != agent.get("claude_session"):
+                from . import db
+                db.set_state(agent["id"], "claude_session", session_id)
+            return result
         if result.startswith("failed") or denied:
             from . import notify
             task = asyncio.create_task(notify.agent_needs_input(agent, "denied" if denied else "failed"))

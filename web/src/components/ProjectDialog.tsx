@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { Alert, Button, ColorPicker, Divider, Flex, Form, Input, Modal, Popconfirm, Typography } from "antd";
-import { DeleteOutlined, FolderOpenOutlined, LockOutlined, MinusCircleOutlined, PlusOutlined } from "@ant-design/icons";
-import { api, type InboxConfig, type Project, type ProjectInput } from "../lib/api";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Button, ColorPicker, Divider, Flex, Form, Input, Modal, Popconfirm, Segmented, Space, Typography } from "antd";
+import { DeleteOutlined, FolderOpenOutlined, GithubOutlined, LockOutlined, MinusCircleOutlined, PlusOutlined, RocketOutlined } from "@ant-design/icons";
+import { api, type InboxConfig, type Kickstart, type Project, type ProjectInput } from "../lib/api";
 import { SWATCHES, shortPath } from "../lib/format";
 import { MONO } from "../theme";
 import FolderPicker from "./FolderPicker";
@@ -28,10 +28,33 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
   const set = <K extends keyof ProjectInput>(k: K, v: ProjectInput[K]) => setForm((f) => ({ ...f, [k]: v }));
   const folderLocked = !!project;
   const [inbox, setInbox] = useState<InboxConfig>(project?.inbox ?? { folder: "inbox/open", actions: [] });
+  // New projects: start empty, or with a kick start (e.g. clone a GitHub repository and let the assistant set it up)
+  const [kickstarts, setKickstarts] = useState<Kickstart[]>([]);
+  const [start, setStart] = useState("empty");
+  const [params, setParams] = useState<Record<string, string>>({});
+  const [sub, setSub] = useState(""); // kick start: new subfolder of the picked folder
+  const kick = kickstarts.find((k) => k.id === start) ?? null;
+  const lastRepo = useRef("");
+  useEffect(() => {
+    if (!project) api.kickstarts().then((r) => setKickstarts(r.kickstarts)).catch(() => {});
+  }, [project]);
+  useEffect(() => {
+    // GitHub: name the project and its folder after the repository
+    const m = (params.url ?? "").trim().match(/github\.com[/:][^/]+\/([^/?#]+?)(?:\.git)?(?:[/?#].*)?$/);
+    if (start === "github" && m) {
+      setSub((cur) => (cur && cur !== lastRepo.current ? cur : m[1]));
+      if (!form.name.trim() || form.name === lastRepo.current) set("name", m[1]);
+      lastRepo.current = m[1];
+    }
+  }, [params.url, start]);
 
   async function submit() {
     if (!form.name.trim()) return setError("Give the project a name");
-    if (!form.folder) return setError("Pick a project folder");
+    if (!form.folder) return setError(kick ? "Pick where the project folder goes" : "Pick a project folder");
+    if (kick) {
+      for (const f of kick.fields) if (!params[f.name]?.trim()) return setError(`Enter the ${f.label.toLowerCase()}`);
+      if (!/^[^/\\]+$/.test(sub.trim()) || sub.trim() === "." || sub.trim() === "..") return setError("Enter a name for the new project folder");
+    }
     setSaving(true);
     setError(null);
     const description = form.description?.trim() || null;
@@ -40,7 +63,13 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
         const actions = inbox.actions.map((a) => ({ name: a.name.trim(), folder: a.folder.trim() })).filter((a) => a.name || a.folder);
         onSaved(await api.updateProject(project.id, { name: form.name, color: form.color, description, inbox: { folder: inbox.folder.trim(), actions } }));
       } else {
-        onSaved(await api.createProject({ ...form, description }));
+        if (kick) {
+          localStorage.setItem("agents.assistant", "open"); // the assistant takes over in the new project
+          const folder = `${form.folder.replace(/\/+$/, "")}/${sub.trim()}`;
+          onSaved(await api.createProject({ ...form, folder, description, kickstart: { type: kick.id, params } }));
+        } else {
+          onSaved(await api.createProject({ ...form, description }));
+        }
       }
     } catch (err) {
       setError((err as Error).message);
@@ -74,7 +103,7 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
           )}
           <div style={{ flex: 1 }} />
           {!inline && <Button onClick={onClose}>Cancel</Button>}
-          <Button type="primary" loading={saving} onClick={submit}>{project ? "Save" : "Create project"}</Button>
+          <Button type="primary" loading={saving} onClick={submit}>{project ? "Save" : saving && kick ? "Cloning…" : kick ? "Clone and kick start" : "Create project"}</Button>
         </Flex>
   );
   const body = (
@@ -89,9 +118,30 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
           </Form.Item>
         </Flex>
 
+        {!project && kickstarts.length > 0 && (
+          <Form.Item label="Start" extra={kick ? <><RocketOutlined /> Project kick start: {kick.description}</> : "An empty or existing folder."}>
+            <Segmented
+              value={start}
+              onChange={(v) => setStart(String(v))}
+              options={[
+                { value: "empty", label: "Folder" },
+                ...kickstarts.map((k) => ({ value: k.id, label: <span>{k.id === "github" ? <GithubOutlined /> : <RocketOutlined />} {k.title}</span> })),
+              ]}
+            />
+          </Form.Item>
+        )}
+        {kick?.fields.map((f) => (
+          <Form.Item key={f.name} label={f.label}>
+            <Input style={{ fontFamily: MONO, fontSize: 13 }} placeholder={f.placeholder} value={params[f.name] ?? ""}
+              onChange={(e) => setParams({ ...params, [f.name]: e.target.value })} />
+          </Form.Item>
+        ))}
+
         <Form.Item
-          label="Project folder"
-          extra={folderLocked
+          label={kick ? "Clone into" : "Project folder"}
+          extra={kick
+            ? <>A new folder inside the picked one. Private repositories need git access on the server.</>
+            : folderLocked
             ? <>The configuration lives in <code>.agentsproject</code> inside this folder.</>
             : <>Configuration goes to <code>.agentsproject</code> in this folder. A folder that already has one (e.g. a cloned repository) is opened with its nodes.</>}
         >
@@ -100,8 +150,14 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
           ) : (
             <Button block disabled={folderLocked} icon={folderLocked ? <LockOutlined /> : <FolderOpenOutlined />} onClick={() => setPicking(true)}
               style={{ justifyContent: "flex-start", fontFamily: MONO, fontSize: 13 }}>
-              {form.folder ? shortPath(form.folder, fsRoot) : "Select or create a folder…"}
+              {form.folder ? shortPath(form.folder, fsRoot) : kick ? "Select where the project folder goes…" : "Select or create a folder…"}
             </Button>
+          )}
+          {kick && !picking && (
+            <Space.Compact block style={{ marginTop: 8 }}>
+              <Space.Addon><span className="mono" style={{ fontSize: 12 }}>{form.folder ? `${shortPath(form.folder, fsRoot)}/` : "…/"}</span></Space.Addon>
+              <Input style={{ fontFamily: MONO, fontSize: 13 }} placeholder="folder name" value={sub} onChange={(e) => setSub(e.target.value)} />
+            </Space.Compact>
           )}
         </Form.Item>
 
@@ -135,9 +191,15 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
             </Form.Item>
           </>
         )}
-        {!project && (
+        {!project && !kick && (
           <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12, marginBottom: 0 }}>
             Tip: use "New folder" in the picker to start a fresh project directory.
+          </Typography.Paragraph>
+        )}
+        {kick && (
+          <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12, marginBottom: 0 }}>
+            After creating, the project opens with the assistant at work: it analyses the code and creates nodes and triggers,
+            but runs nothing. Needs the claude login.
           </Typography.Paragraph>
         )}
         {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
