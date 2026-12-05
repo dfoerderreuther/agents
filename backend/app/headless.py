@@ -54,6 +54,9 @@ def build_argv(agent: dict, resume_id: str | None, new_id: str | None) -> list[s
         out.append(a)
     if agent.get("model") and not any(a == "--model" or a.startswith("--model=") for a in out):
         out += ["--model", agent["model"]]
+    intro = (agent.get("system") or "").strip()
+    if intro and "--append-system-prompt" not in out:
+        out += ["--append-system-prompt", intro]
     mode = agent.get("permission_mode") or "acceptEdits"
     out += ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", mode]
     for d in trigger_source_dirs(agent) if agent.get("id") else []:

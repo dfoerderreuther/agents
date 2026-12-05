@@ -305,6 +305,18 @@ test. The project opens with the assistant panel, so you can follow along and re
 Kick starts live in `backend/app/kickstart.py` (form fields, prepare step, assistant task); further ones
 (e.g. website templates) are new entries there.
 
+### Intro for Claude agents
+
+A Claude agent (terminal or headless) can have an **intro** (`system.md`): who it is and how it works,
+added to Claude's system prompt (`--append-system-prompt`) for every session and run. For example:
+
+> You help create change requests. Ask the user for: title, affected system, reason, risk, rollback plan.
+> When everything is complete, write the change request as Markdown to ./inbox/open/CR-<slug>.md.
+
+With **"The agent starts the conversation"** (terminal agents) it opens the session itself: it introduces
+itself and asks for what it needs. A running session picks up a changed intro when restarted. The
+prompt (`prompt.md`) stays what the agent does when the Run button or a trigger starts it.
+
 ## OpenRouter agents
 
 **New node → OpenRouter agent** (offered once an OpenRouter key exists under Settings → API keys,

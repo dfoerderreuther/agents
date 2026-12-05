@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, AutoComplete, Button, ColorPicker, Flex, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, Typography } from "antd";
+import { Alert, AutoComplete, Button, ColorPicker, Flex, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Typography } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
 import { api, type Agent, type AgentInput, type PermissionMode, type Project } from "../lib/api";
 import { SWATCHES, nodeSlug, relativeTo, shortPath, slugify } from "../lib/format";
@@ -56,6 +56,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
     keep_conversation: agent?.keep_conversation ?? true,
     model: agent?.model ?? null,
     notify_input: agent?.notify_input ?? "auto",
+    ...(!isShell && !isOpenRouter ? { system: agent?.system ?? "", greet: agent?.greet ?? false } : {}),
     ...(isOpenRouter ? {
       output: agent?.output ?? "text",
       system: agent?.system ?? "",
@@ -141,8 +142,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           <Button type="primary" loading={saving} onClick={submit}>{agent ? "Save" : isShell ? "Create shell" : isOpenRouter ? "Create OpenRouter agent" : "Create agent"}</Button>
         </Flex>
   );
-  const body = (
-      <Form layout="vertical" requiredMark={false} style={{ marginTop: 18 }}>
+  const generalPart = (<>
         <Flex gap={12} align="flex-end">
           <Form.Item label="Name" style={{ flex: 1 }} extra={<>Configuration in <code>.agentsproject/{form.name.trim() ? nodeSlug(form.name) : "…"}</code></>}>
             <Input autoFocus={!inline} maxLength={60} placeholder={isShell ? "e.g. dev-server" : isOpenRouter ? "e.g. cover-image" : "e.g. docs-writer"} value={form.name} onChange={(e) => set("name", e.target.value)} onPressEnter={submit} />
@@ -253,6 +253,8 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           </Form.Item>
         )}
 
+</>);
+  const commandPart = (<>
         {!isOpenRouter && <Form.Item
           label={shell ? (form.run === "job" ? "Command" : "Startup command (optional)") : "Command"}
           extra={headless
@@ -268,7 +270,8 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             value={form.command} onChange={(e) => set("command", e.target.value)} />
         </Form.Item>}
 
-        {!shell && (<>
+</>);
+  const modelPart = shell ? null : (<>
         {!isOpenRouter && <Form.Item
           label="Model"
           extra={commandSetsModel ? "The command sets --model; it wins over this choice." : "Pick an alias or type a full model name. Empty: claude's default. Running terminal agents pick it up at their next start."}
@@ -284,6 +287,8 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           />
         </Form.Item>}
 
+</>);
+  const notifyPart = shell ? null : (<>
         <Form.Item
           label={isOpenRouter ? "Notify when a run fails" : "Notify when it needs input"}
           extra={isOpenRouter ? "Push notification (see Settings) when a generation fails." : headless
@@ -300,6 +305,8 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             ]}
           />
         </Form.Item>
+</>);
+  const instructionsPart = shell ? null : (<>
         {isOpenRouter && (
           <Form.Item
             label="System prompt (system.md)"
@@ -314,6 +321,29 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             />
           </Form.Item>
         )}
+        {!isOpenRouter && !shell && (
+          <Form.Item
+            label="Intro (system.md, optional)"
+            extra={<>Who this agent is and how it works, added to Claude's system prompt for every session and run: e.g.
+              what to ask the user for, in which format, and what file the result is and where it goes (<code>./inbox/open</code>). A running session picks up changes when restarted.</>}
+          >
+            <Input.TextArea
+              autoSize={{ minRows: 6, maxRows: 18 }}
+              style={{ fontFamily: MONO, fontSize: 13 }}
+              placeholder={"You help create change requests. Ask the user for: title, affected system, reason, risk, rollback plan.\nWhen everything is complete, write the change request as Markdown to ./inbox/open/CR-<date>-<slug>.md using the template in templates/cr.md."}
+              value={form.system ?? ""}
+              onChange={(e) => set("system", e.target.value)}
+            />
+            {!headless && (
+              <Flex align="center" gap={8} style={{ marginTop: 8 }}>
+                <Switch size="small" checked={!!form.greet} disabled={!(form.system ?? "").trim()} onChange={(v) => set("greet", v)} />
+                <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                  The agent starts the conversation (introduces itself and asks for what it needs)
+                </Typography.Text>
+              </Flex>
+            )}
+          </Form.Item>
+        )}
         <Form.Item
           label={isOpenRouter ? "User prompt (prompt.md, optional)" : "Prompt (prompt.md)"}
           extra={isOpenRouter
@@ -321,7 +351,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             : "What this agent does when it runs: used by the Run button and by triggers and schedules that have no prompt of their own."}
         >
           <Input.TextArea
-            autoSize={{ minRows: 3, maxRows: 12 }}
+            autoSize={{ minRows: isOpenRouter ? 3 : 6, maxRows: isOpenRouter ? 12 : 18 }}
             style={{ fontFamily: MONO, fontSize: 13 }}
             placeholder={isOpenRouter
               ? form.output === "image" ? "Max Klee" : form.output === "video" ? "Slow drone shot over a misty forest at sunrise" : "Summarise the attached file in five bullet points."
@@ -330,8 +360,8 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             onChange={(e) => set("prompt", e.target.value)}
           />
         </Form.Item>
-        </>)}
-
+</>);
+  const runPart = (<>
         {headless ? (
           <>
             <Flex gap={12}>
@@ -375,11 +405,31 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           </Flex>
         )}
 
+</>);
+  const footPart = (<>
         <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
           Schedules and triggers are nodes of their own: <b>New node → Trigger</b>, or on the board drag from this node's right handle to another node.
         </Typography.Paragraph>
 
-        {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
+</>);
+  const errorPart = error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />;
+  // Claude agents: three tabs in a wide dialog; shells and OpenRouter agents: one page
+  const tabbed = !shell && !isOpenRouter;
+  const body = tabbed ? (
+      <Form layout="vertical" requiredMark={false} style={{ marginTop: 6 }}>
+        <Tabs
+          className="agent-tabs"
+          items={[
+            { key: "general", label: "General", children: <div className="agent-tab agent-general">{generalPart}{modelPart}</div> },
+            { key: "instructions", label: "Instructions", children: <div className="agent-tab agent-instructions">{instructionsPart}</div> },
+            { key: "behaviour", label: "Behaviour", children: <div className="agent-tab">{commandPart}{notifyPart}{runPart}{footPart}</div> },
+          ]}
+        />
+        {errorPart}
+      </Form>
+  ) : (
+      <Form layout="vertical" requiredMark={false} style={{ marginTop: 18 }}>
+        {generalPart}{commandPart}{modelPart}{notifyPart}{instructionsPart}{runPart}{footPart}{errorPart}
       </Form>
   );
 
@@ -394,7 +444,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
   return (
     <Modal
       open
-      width={640}
+      width={tabbed ? 920 : 640}
       onCancel={onClose}
       destroyOnHidden
       title={

@@ -254,6 +254,26 @@ def clean_env() -> dict[str, str]:
     } | QUIET_RC
 
 
+GREETING = "Start the conversation now, following your instructions: introduce yourself in one or two sentences and ask for what you need first."
+
+
+def with_intro(command: str, agent: dict) -> str:
+    """A claude command with the agent's intro (system.md) appended to its system prompt and, with
+    greet, an opening message so the agent speaks first. Other commands are left alone."""
+    intro = (agent.get("system") or "").strip()
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return command
+    if not intro or not argv or os.path.basename(argv[0]) != "claude" or "--append-system-prompt" in argv:
+        return command
+    head, _, rest = command.strip().partition(" ")
+    out = " ".join(x for x in (head, f"--append-system-prompt {shlex.quote(intro)}", rest) if x)
+    if agent.get("greet"):
+        out += f" {shlex.quote(GREETING)}"
+    return out
+
+
 class SessionManager:
     def __init__(self) -> None:
         self.sessions: dict[str, Session] = {}
@@ -265,7 +285,7 @@ class SessionManager:
         s = self.sessions.get(agent_id)
         return bool(s and s.alive)
 
-    def start(self, agent: dict, cols: int = 120, rows: int = 32, env: dict[str, str] | None = None) -> Session:
+    def start(self, agent: dict, cols: int = 120, rows: int = 32, env: dict[str, str] | None = None) -> Session:  # noqa: C901
         existing = self.sessions.get(agent["id"])
         if existing and existing.alive:
             return existing
@@ -278,6 +298,7 @@ class SessionManager:
         else:
             raw_command = (agent.get("command") or "claude").strip()
             command = telemetry.wrap_command(raw_command, trigger_source_dirs(agent), agent.get("model"))
+            command = with_intro(command, agent)
         # Run the command inside an interactive login shell (so PATH and rc files apply).
         login_shell = f"exec {shlex.quote(shell)} -l -i"
         if job:

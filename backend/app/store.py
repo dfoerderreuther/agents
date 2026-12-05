@@ -269,6 +269,8 @@ def _load_node(project: dict, d: Path) -> dict:
         "allowed_tools": cfg.get("allowed_tools") or None,
         "keep_conversation": _bool(cfg.get("keep_conversation"), True),
         "notify_input": cfg.get("notify_input") if cfg.get("notify_input") in ("auto", "on", "off") else "auto",
+        "system": _read_text(d / "system.md"),  # intro: appended to Claude's system prompt
+        "greet": _bool(cfg.get("greet")),  # terminal: the agent opens the conversation
     }
 
 
@@ -451,7 +453,7 @@ def _unique_slug(p: dict, name: str, exclude_id: str | None = None) -> str:
 
 
 _RUNNABLE_KEYS = ("name", "color", "workdir", "command", "autostart")
-_AGENT_KEYS = ("mode", "model", "permission_mode", "allowed_tools", "keep_conversation", "notify_input")
+_AGENT_KEYS = ("mode", "model", "permission_mode", "allowed_tools", "keep_conversation", "notify_input", "greet")
 _OPENROUTER_KEYS = ("output", "output_folder", "api_key", "aspect_ratio", "resolution", "duration")
 _TRIGGER_KEYS = ("name", "color", "when", "pattern", "cron", "enabled")
 
@@ -485,6 +487,10 @@ def _config_of(p: dict, n: dict) -> dict:
         if cfg.get("mode") != "headless":  # headless-only settings
             for k in ("permission_mode", "allowed_tools", "keep_conversation"):
                 cfg.pop(k, None)
+        else:
+            cfg.pop("greet", None)  # terminal only
+        if not cfg.get("greet"):
+            cfg.pop("greet", None)
     return {k: v for k, v in cfg.items() if v is not None}
 
 
@@ -532,7 +538,7 @@ def create_node(project_id: str, kind: str, data: dict) -> dict:
     n["slug"] = _unique_slug(p, n["name"])
     _save_node_config(p, n)
     _save_prompt(p, n)
-    if n.get("mode") == "openrouter":
+    if kind == "agent":
         _save_prompt(p, n, "system")
     if data.get("board_x") is not None:
         p["_board"]["nodes"][n["slug"]] = {"x": data["board_x"], "y": data["board_y"]}

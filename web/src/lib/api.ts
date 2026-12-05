@@ -78,8 +78,11 @@ export interface Agent {
   notify_input: "auto" | "on" | "off";
   /** OpenRouter agents: what a run produces, where it is saved (relative to the working folder), which key. */
   output?: OpenRouterOutput;
-  /** OpenRouter agents: system.md, sent with every run (prompt.md / a trigger's prompt is the user prompt). */
+  /** system.md. OpenRouter: the system prompt of every run. Claude agents: the intro, appended to
+   *  Claude's system prompt (who it is, what to ask for, what the result is and where it goes). */
   system?: string;
+  /** Terminal Claude agent with an intro: it opens the conversation when the session starts. */
+  greet?: boolean;
   output_folder?: string;
   api_key?: string | null;
   aspect_ratio?: string | null;
@@ -258,7 +261,7 @@ export type AgentInput = Pick<
   Agent,
   "name" | "color" | "home_dir" | "command" | "autostart" | "prompt" | "run" | "project_id"
   | "mode" | "permission_mode" | "allowed_tools" | "keep_conversation" | "model" | "notify_input"
-  | "output" | "system" | "output_folder" | "api_key" | "aspect_ratio" | "resolution" | "duration"
+  | "output" | "system" | "greet" | "output_folder" | "api_key" | "aspect_ratio" | "resolution" | "duration"
 > & { create_home?: boolean; board_x?: number; board_y?: number };
 
 export interface Project {

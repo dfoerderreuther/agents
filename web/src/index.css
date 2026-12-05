@@ -686,3 +686,36 @@ body {
   height: 6px;
   border-radius: 50%;
 }
+
+/* ---- Claude agent dialog: tabs ---- */
+.agent-tab {
+  min-height: 390px; /* the dialog keeps its height when switching tabs */
+}
+.agent-tabs .ant-tabs-nav {
+  margin-bottom: 18px;
+}
+.agent-instructions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 20px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .agent-instructions {
+    grid-template-columns: 1fr;
+  }
+}
+.agent-general {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 20px;
+  align-items: start;
+}
+.agent-general > :first-child {
+  grid-column: 1 / -1; /* name and colour across */
+}
+@media (max-width: 900px) {
+  .agent-general {
+    grid-template-columns: 1fr;
+  }
+}

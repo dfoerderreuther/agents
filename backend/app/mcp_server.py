@@ -120,7 +120,7 @@ def _node_out(n: dict, project_folder: str | None = None) -> dict:
     elif n["kind"] == "shell":
         out["command"] = n.get("command")
     else:
-        out |= {"model": n.get("model"), "command": n.get("command")}
+        out |= {"model": n.get("model"), "command": n.get("command"), "system": n.get("system") or "", "greet": n.get("greet", False)}
         if n["mode"] == "headless":
             out |= {"permission_mode": n.get("permission_mode"), "allowed_tools": n.get("allowed_tools")}
     return out
@@ -250,6 +250,7 @@ async def create_node(
     duration: int | None = None,
     permission_mode: Literal["acceptEdits", "auto", "dontAsk", "plan", "bypassPermissions"] | None = None,
     allowed_tools: str | None = None,
+    greet: bool | None = None,
     workdir: str | None = None,
     color: str | None = None,
     x: float | None = None,
@@ -259,7 +260,10 @@ async def create_node(
     type: claude (live terminal session), claude_headless (claude -p per prompt), openrouter (one
     OpenRouter generation per prompt: needs model and output; system = system prompt, prompt = user
     prompt), shell_job (runs command once per trigger), shell_service (keeps running, e.g. a server).
-    prompt: the node's prompt.md (what it does when run). model: Claude alias (opus, sonnet, haiku) or
+    prompt: the node's prompt.md (what it does when run). system: for Claude agents the intro (system.md),
+    added to Claude's system prompt: who the agent is, what it asks the user for and in which format, what
+    the result is and where it goes (e.g. a file in ./inbox/open). greet: a terminal Claude agent with an
+    intro opens the conversation itself. model: Claude alias (opus, sonnet, haiku) or
     an OpenRouter model id (see list_openrouter_models). command: shell command / claude command line.
     workdir: subfolder of the project folder (created if missing); default the project folder.
     x, y: board position; default right of the existing nodes."""
@@ -270,7 +274,7 @@ async def create_node(
         "project_id": p["id"], "name": name, "prompt": prompt, "system": system, "model": model, "command": command,
         "output": output, "output_folder": output_folder, "aspect_ratio": aspect_ratio, "resolution": resolution,
         "duration": duration, "permission_mode": permission_mode, "allowed_tools": allowed_tools, "color": color,
-        "board_x": x, "board_y": y,
+        "greet": greet, "board_x": x, "board_y": y,
     }) | _mode_fields(type)
     if type.startswith("shell") and command is None:
         body["command"] = ""
@@ -296,6 +300,7 @@ async def update_node(
     duration: int | None = None,
     permission_mode: Literal["acceptEdits", "auto", "dontAsk", "plan", "bypassPermissions"] | None = None,
     allowed_tools: str | None = None,
+    greet: bool | None = None,
     color: str | None = None,
     x: float | None = None,
     y: float | None = None,
@@ -305,7 +310,8 @@ async def update_node(
     body = _clean({
         "name": name, "prompt": prompt, "system": system, "model": model, "command": command, "output": output,
         "output_folder": output_folder, "aspect_ratio": aspect_ratio, "resolution": resolution, "duration": duration,
-        "permission_mode": permission_mode, "allowed_tools": allowed_tools, "color": color, "board_x": x, "board_y": y,
+        "permission_mode": permission_mode, "allowed_tools": allowed_tools, "greet": greet, "color": color,
+        "board_x": x, "board_y": y,
     })
     if not body:
         raise ToolError("Nothing to change")
