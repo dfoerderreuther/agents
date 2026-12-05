@@ -17,6 +17,8 @@ from . import apikeys, db, files, git, history, inbox, notify, store, telemetry,
 from .auth import require_user, ws_user
 from .config import FS_ROOT
 from .headless import PERMISSION_MODES, build_argv, headless
+
+RUNNER_MODES = ("headless", "openrouter")  # one run per prompt, transcript instead of a terminal
 from .scheduler import last_runs, next_run, run_prompt, scheduler, sync_schedules, validate_cron
 from .sessions import manager
 
@@ -46,7 +48,7 @@ async def lifespan(_: FastAPI):
     scheduler.start()
     sync_schedules()
     for node in store.list_agents():
-        if node["autostart"] and node["mode"] != "headless" and not store.project_paused(node) and Path(node["home_dir"]).is_dir():
+        if node["autostart"] and node["mode"] not in RUNNER_MODES and not store.project_paused(node) and Path(node["home_dir"]).is_dir():
             history.expect(node["id"], "autostart")
             manager.start(node)
     tasks = [asyncio.create_task(c) for c in (triggers.watch_monitor(), notify.monitor(), inbox.monitor(), _poll_store())]
@@ -86,7 +88,7 @@ def _next_scheduled(node_id: str) -> float | None:
 
 def serialize(node: dict) -> dict:
     return node | {
-        "runtime": headless.runtime(node["id"]) if node["mode"] == "headless" else manager.runtime(node["id"]),
+        "runtime": headless.runtime(node["id"]) if node["mode"] in RUNNER_MODES else manager.runtime(node["id"]),
         "next_run": _next_scheduled(node["id"]),
         "last_run": last_runs.get(node["id"]),
         "telemetry": telemetry.for_agent(node["id"]),
@@ -108,7 +110,7 @@ def _color(v):
 
 # --- models ------------------------------------------------------------------
 NAME = Field(min_length=1, max_length=60)
-MODEL = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9._\[\]-]*$")
+MODEL = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9._:/\[\]-]*$")  # claude aliases, OpenRouter ids
 PROMPT = Field(default=None, max_length=50000)
 
 
@@ -142,8 +144,15 @@ class AgentCreate(NodeBase):
     create_home: bool = False
     command: str = "claude"
     autostart: bool = False
-    mode: Literal["terminal", "headless", "shell"] = "terminal"
-    run: Literal["service", "job"] = "service"  # shell nodes
+    mode: Literal["terminal", "headless", "shell", "openrouter"] = "terminal"
+    output: Literal["text", "image", "video"] = "text"  # openrouter nodes
+    system: str | None = PROMPT  # system.md
+    output_folder: str = Field(default="output", max_length=200)
+    api_key: str | None = Field(default=None, max_length=60)
+    aspect_ratio: str | None = Field(default=None, max_length=20)
+    resolution: str | None = Field(default=None, max_length=20)
+    duration: int | None = Field(default=None, ge=1, le=600)
+    run: Literal["service", "job"] | None = "service"  # shell nodes; agents send none
     prompt: str | None = PROMPT
     permission_mode: Literal[PERMISSION_MODES] = "acceptEdits"
     allowed_tools: str | None = Field(default=None, max_length=2000)
@@ -165,7 +174,14 @@ class AgentUpdate(NodeBase):
     board_x: float | None = None
     board_y: float | None = None
     group_id: str | None = None
-    mode: Literal["terminal", "headless", "shell"] | None = None
+    mode: Literal["terminal", "headless", "shell", "openrouter"] | None = None
+    output: Literal["text", "image", "video"] | None = None
+    system: str | None = PROMPT
+    output_folder: str | None = Field(default=None, max_length=200)
+    api_key: str | None = Field(default=None, max_length=60)
+    aspect_ratio: str | None = Field(default=None, max_length=20)
+    resolution: str | None = Field(default=None, max_length=20)
+    duration: int | None = Field(default=None, ge=1, le=600)
     run: Literal["service", "job"] | None = None
     prompt: str | None = PROMPT
     permission_mode: Literal[PERMISSION_MODES] | None = None
@@ -322,6 +338,14 @@ def resolve_project_folder(path: str, create: bool) -> str:
 
 
 def check_headless(node: dict) -> None:
+    if node.get("mode") == "openrouter":
+        if not (node.get("model") or "").strip():
+            raise HTTPException(400, "Pick an OpenRouter model")
+        if node.get("api_key") and not any(k["name"].lower() == node["api_key"].lower() for k in apikeys.public()):
+            raise HTTPException(400, f'There is no API key named "{node["api_key"]}"')
+        folder = (node.get("output_folder") or "").strip()
+        if folder.startswith("/") or ".." in Path(folder).parts:
+            raise HTTPException(400, "The output folder must be a folder inside the working folder")
     if node.get("mode") == "headless":
         try:
             build_argv(node, None, None)
@@ -332,7 +356,32 @@ def check_headless(node: dict) -> None:
 # --- api ---------------------------------------------------------------------
 @app.get("/api/me")
 async def me(user: dict = Depends(require_user)):
-    return {"user": user, "fs_root": str(FS_ROOT), "shell": os.environ.get("SHELL", "/bin/zsh")}
+    # Which kinds of agent can be created: Claude needs a claude login on this machine,
+    # OpenRouter an API key. Unknown (not checked yet) counts as available.
+    providers = {"claude": notify.login["logged_in"] is not False, "openrouter": apikeys.available()}
+    return {"user": user, "fs_root": str(FS_ROOT), "shell": os.environ.get("SHELL", "/bin/zsh"), "providers": providers,
+            "openrouter_keys": [k["name"] for k in apikeys.public()]}  # names only, for node config
+
+
+@app.get("/api/openrouter/models")
+async def openrouter_models(output: Literal["text", "image", "video"] = "text", _: dict = Depends(require_user)):
+    """OpenRouter models for an output type: id, name, short description, price, inputs, options."""
+    from . import openrouter
+
+    try:
+        return {"models": await openrouter.models(output)}
+    except Exception as e:  # network or catalog format
+        raise HTTPException(502, f"Could not load the OpenRouter model list: {e}")
+
+
+@app.get("/api/openrouter/image-price")
+async def openrouter_image_price(model: str, _: dict = Depends(require_user)):
+    from . import openrouter
+
+    try:
+        return {"price": await openrouter.image_price(model)}
+    except Exception:
+        return {"price": None}
 
 
 @app.get("/api/agents")
@@ -346,7 +395,7 @@ async def create_agent(body: AgentCreate, _: dict = Depends(require_user)):
     data["home_dir"] = resolve_home(data["home_dir"], data["project_id"], data.pop("create_home"))
     check_headless(data)
     node = store.create_node(data["project_id"], "shell" if data["mode"] == "shell" else "agent", data)
-    if node["autostart"] and node["mode"] != "headless" and not (node["mode"] == "shell" and node["run"] == "job"):
+    if node["autostart"] and node["mode"] not in RUNNER_MODES and not (node["mode"] == "shell" and node["run"] == "job"):
         manager.start(node)
     return serialize(node)
 
@@ -369,7 +418,7 @@ async def update_agent(agent_id: str, body: AgentUpdate, _: dict = Depends(requi
     if "mode" in data and (data["mode"] == "shell") != (current["mode"] == "shell"):
         raise HTTPException(400, "A node can't switch between agent and shell; create a new node instead")
     check_headless(current | data)
-    if data.get("mode") == "headless" and current["mode"] != "headless":
+    if data.get("mode") in RUNNER_MODES and current["mode"] not in RUNNER_MODES:
         await manager.stop(agent_id)  # the terminal session is not used any more
     return serialize(store.update_node(agent_id, data))
 
@@ -385,8 +434,8 @@ async def delete_agent(agent_id: str, _: dict = Depends(require_user)):
 
 def terminal_agent_or_400(agent_id: str) -> dict:
     agent = get_or_404(agent_id)
-    if agent["mode"] == "headless":
-        raise HTTPException(400, "Headless agents have no terminal session; send a prompt instead")
+    if agent["mode"] in RUNNER_MODES:
+        raise HTTPException(400, "This agent has no terminal session; send a prompt instead")
     return agent
 
 
@@ -682,15 +731,36 @@ async def delete_trigger(trigger_id: str, _: dict = Depends(require_user)):
         store.delete_node(trigger_id)
 
 
+class TriggerPreviewIn(BaseModel):
+    project_id: str
+    when: Literal["after", "schedule", "watch", "inbox"] = "after"
+    source_id: str | None = None
+    pattern: str = Field(default="", max_length=200)
+    prompt: str = Field(default="", max_length=50000)
+
+
+@app.post("/api/triggers/preview")
+async def preview_trigger(body: TriggerPreviewIn, _: dict = Depends(require_user)):
+    """Render a trigger prompt with the newest matching file, for the trigger dialog."""
+    if not store.get_project(body.project_id):
+        raise HTTPException(404, "Project not found")
+    return await asyncio.to_thread(triggers.preview, body.project_id, body.when, body.source_id, body.pattern, body.prompt)
+
+
 @app.post("/api/triggers/{trigger_id}/fire")
 async def fire_trigger(trigger_id: str, _: dict = Depends(require_user)):
-    """Run a trigger now (for testing): as if its event happened, without a file."""
+    """Run a trigger now (for testing): as if its event happened, with the newest file that
+    matches its pattern (if it has one)."""
     t = store.get_trigger(trigger_id)
     if not t:
         raise HTTPException(404, "Trigger not found")
     if not t["enabled"]:
         raise HTTPException(400, "The trigger is disabled")
-    triggers.fire(t, {"source": "manual", "files": "(none)"})
+    f = await asyncio.to_thread(triggers.newest_file, t["project_id"], t["when"], t.get("source_id"), t.get("pattern") or "")
+    if f:
+        triggers.fire(t, {"source": "manual", "file": str(f), "filename": f.name}, f.name)
+    else:
+        triggers.fire(t, {"source": "manual", "files": "(none)"})
     return _trigger_out(t)
 
 

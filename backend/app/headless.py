@@ -255,9 +255,20 @@ class HeadlessManager:
         self.runners: dict[str, Runner] = {}
 
     def get(self, agent_id: str) -> Runner:
-        if agent_id not in self.runners:
-            self.runners[agent_id] = Runner(agent_id)
-        return self.runners[agent_id]
+        """The runner of a headless Claude agent, or of an OpenRouter agent (same transcript)."""
+        node = store.get_agent(agent_id)
+        openrouter = bool(node and node.get("mode") == "openrouter")
+        r = self.runners.get(agent_id)
+        if r is not None and (type(r).__name__ == "OpenRouterRunner") != openrouter and not r.busy:
+            r = None  # the node switched between Claude and OpenRouter
+        if r is None:
+            if openrouter:
+                from .openrouter import OpenRouterRunner  # circular: openrouter -> headless
+                r = OpenRouterRunner(agent_id)
+            else:
+                r = Runner(agent_id)
+            self.runners[agent_id] = r
+        return r
 
     def runtime(self, agent_id: str) -> dict:
         return self.get(agent_id).runtime()

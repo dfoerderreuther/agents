@@ -9,8 +9,12 @@ when: inbox     a new item appears in the project's inbox folder (pattern option
 
 The prompt is the trigger's prompt.md, else the target's own prompt.md, else a default.
 Placeholders: {file} (absolute path; files are never copied), {filename}, {files},
-{folder}, {source}, {trigger}, {project}, {exit_code}. Shell job targets get the values
-as environment variables (AGENTS_PROMPT, AGENTS_FILE, AGENTS_SOURCE, ...).
+{folder}, {source}, {trigger}, {project}, {exit_code}, and from the file's text
+{content} (all of it) and {last_line} (the last non-empty line). Shell job targets get the
+values as environment variables (AGENTS_PROMPT, AGENTS_FILE, AGENTS_SOURCE, ...).
+
+A trigger whose prompt builds on the file ("{last_line}") is a prompt trigger: for an
+OpenRouter target its text is the user prompt, next to the target's system prompt.
 
 Loop guard: a run started by a trigger has depth = depth of the run that fired it + 1; a
 schedule, watch, inbox, manual or typed prompt starts at 0. Runs deeper than
@@ -85,6 +89,26 @@ def matches(rel: str, pattern: str) -> bool:
     return fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(os.path.basename(rel), pattern)
 
 
+MAX_CONTENT = 200_000
+CONTENT_KEYS = ("{content}", "{last_line}")
+
+
+def file_values(path: str | None, template: str) -> dict[str, str]:
+    """{content} and {last_line} of a text file, read only when the template uses them."""
+    if not path or not any(k in template for k in CONTENT_KEYS):
+        return {}
+    try:
+        p = Path(path)
+        if p.stat().st_size > MAX_CONTENT:
+            text = p.read_bytes()[-MAX_CONTENT:].decode("utf-8", errors="replace")
+        else:
+            text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"content": "", "last_line": ""}
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return {"content": text, "last_line": lines[-1] if lines else ""}
+
+
 def _render(template: str, values: dict[str, str]) -> str:
     out = template
     for k, v in values.items():
@@ -109,15 +133,21 @@ def _template(t: dict, target: dict, has_file: bool) -> str:
         return t["prompt"]
     if (target.get("prompt") or "").strip():
         return target["prompt"]
+    if target.get("mode") == "openrouter":
+        return ""  # system prompt (+ the file, if any) is the whole request
     if t["when"] == "schedule":
         return DEFAULT_SCHEDULE_PROMPT
     return DEFAULT_FILE_PROMPT if has_file else DEFAULT_TURN_PROMPT
 
 
 async def _send_one(t: dict, target: dict, values: dict[str, str], depth: int) -> str:
-    prompt = _render(_template(t, target, "file" in values), values)
+    template = _template(t, target, "file" in values)
+    values = values | file_values(values.get("file"), template)
+    prompt = _render(template, values)
     _pending_depth[target["id"]] = (depth, time.time())
-    env = {f"AGENTS_{k.upper()}": v for k, v in values.items()} | {"AGENTS_PROMPT": prompt}
+    env = {f"AGENTS_{k.upper()}": v for k, v in values.items() if k != "content"} | {"AGENTS_PROMPT": prompt}
+    if any(k in template for k in CONTENT_KEYS):
+        env["AGENTS_ATTACH"] = "0"  # the prompt already carries the file's text
     entry = await run_prompt(target["id"], prompt, f"trigger {t['name']}", env=env)
     return entry["result"]
 
@@ -169,6 +199,40 @@ def fire(t: dict, values: dict[str, str], label: str | None = None, depth: int =
     log.info("trigger %s fired%s", t["name"], f" ({label})" if label else "")
     _spawn(_fire(t, values, label, depth))
     return True
+
+
+def newest_file(project_id: str, when: str, source_id: str | None, pattern: str) -> Path | None:
+    """The newest file matching a trigger's pattern: in the source node's folder for `after`,
+    the inbox folder for `inbox`, the project folder for `watch`."""
+    if not pattern or when not in ("after", "watch", "inbox"):
+        return None
+    project = store.get_project(project_id) or {}
+    source = store.get_agent(source_id) if source_id else None
+    if when == "after":
+        if not source:
+            return None
+        root = Path(source["home_dir"])
+    elif when == "inbox":
+        root = Path(project.get("folder") or ".") / project.get("inbox", {}).get("folder", "inbox/open")
+    else:
+        root = Path(project.get("folder") or ".")
+    hits = [rel for rel, _ in _changed_files(root, 0) if matches(rel, pattern)]
+    return root / hits[-1] if hits else None
+
+
+def preview(project_id: str, when: str, source_id: str | None, pattern: str, prompt: str) -> dict:
+    """The prompt a trigger would send now, rendered with the newest file matching its pattern."""
+    project = store.get_project(project_id) or {}
+    source = store.get_agent(source_id) if source_id else None
+    folder = source["home_dir"] if when == "after" and source else project.get("folder") or "."
+    values = {"trigger": "(this trigger)", "project": project.get("name", ""), "folder": str(folder),
+              "source": source["name"] if source else ("schedule" if when == "schedule" else when)}
+    file = newest_file(project_id, when, source_id, pattern)
+    if file:
+        values |= {"file": str(file), "filename": file.name}
+    values |= file_values(str(file) if file else None, prompt)
+    return {"prompt": _render(prompt, values), "file": str(file) if file else None,
+            "needs_file": any(k in prompt for k in (*CONTENT_KEYS, "{file}", "{filename}")) and file is None}
 
 
 # --- after: a node finished ----------------------------------------------------------------

@@ -22,6 +22,7 @@ import {
   ThunderboltFilled,
   HistoryOutlined,
   RobotOutlined,
+  ApiOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
 import { api, type Agent, type BoardGroup, type Project, type Trigger, type Usage } from "../lib/api";
@@ -131,7 +132,10 @@ export default function Dashboard({ user, onUserChanged }: Props) {
   const [fsRoot, setFsRoot] = useState("");
   const [view, setViewState] = useState<View>(() => readHash().view);
   const [tab, setTabState] = useState<Tab>(() => readHash().tab);
-  const [editing, setEditing] = useState<Agent | "agent" | "shell" | null>(null);
+  const [editing, setEditing] = useState<Agent | "agent" | "shell" | "openrouter" | null>(null);
+  // which kinds of agent can be created here (claude login on the server, OpenRouter key)
+  const [providers, setProviders] = useState({ claude: true, openrouter: false });
+  const loadProviders = () => api.me().then((m) => setProviders(m.providers)).catch(() => {});
   const [editingProject, setEditingProject] = useState<Project | "new" | null>(null);
   const [offline, setOffline] = useState(false);
   const [siderCollapsed, setSiderCollapsedState] = useState(() => localStorage.getItem("agents.sider") === "collapsed");
@@ -186,7 +190,10 @@ export default function Dashboard({ user, onUserChanged }: Props) {
   }, [collab]);
 
   useEffect(() => {
-    api.me().then((m) => setFsRoot(m.fs_root)).catch(() => {});
+    api.me().then((m) => {
+      setFsRoot(m.fs_root);
+      setProviders(m.providers);
+    }).catch(() => {});
     refresh();
     const t = setInterval(refresh, 2000);
     return () => clearInterval(t);
@@ -247,9 +254,13 @@ export default function Dashboard({ user, onUserChanged }: Props) {
     targetProject && (
       <Dropdown
         trigger={["click"]}
+        onOpenChange={(open) => open && loadProviders()}
         menu={{
           items: [
-            { key: "agent", icon: <RobotOutlined />, label: "Agent", extra: "Claude", onClick: () => setEditing("agent") },
+            { key: "agent", icon: <RobotOutlined />, label: "Claude agent", extra: providers.claude ? "terminal or headless" : "claude is not signed in",
+              disabled: !providers.claude, onClick: () => setEditing("agent") },
+            { key: "openrouter", icon: <ApiOutlined />, label: "OpenRouter agent", extra: providers.openrouter ? "text, image or video" : "needs an API key (Settings)",
+              disabled: !providers.openrouter, onClick: () => setEditing("openrouter") },
             { key: "shell", icon: <CodeOutlined />, label: "Shell", extra: "service or job", onClick: () => setEditing("shell") },
             { key: "trigger", icon: <ThunderboltFilled />, label: "Trigger", extra: "after, schedule, watch, inbox",
               onClick: () => setTriggerEdit({ projectId: targetProject.id }) },

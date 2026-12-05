@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, App, Button, Descriptions, Flex, Form, Input, Modal, Popconfirm, Segmented, Select, Switch, Tabs, Tag, Typography } from "antd";
 import { DeleteOutlined, HistoryOutlined, PlayCircleOutlined, SettingOutlined, ThunderboltFilled } from "@ant-design/icons";
 import { api, type Agent, type Trigger, type TriggerInput, type TriggerWhen } from "../lib/api";
@@ -23,11 +23,13 @@ const WHEN: { value: TriggerWhen; label: string; hint: string }[] = [
   { value: "inbox", label: "Inbox", hint: "When a new item arrives in the project's inbox." },
 ];
 
+const FILE_TEXT = <> From the file's text: <code>{"{last_line}"}</code>, <code>{"{content}"}</code>.</>;
+
 const PLACEHOLDERS: Record<TriggerWhen, React.ReactNode> = {
-  after: <>With a pattern (one prompt per file): <code>{"{file}"}</code>, <code>{"{filename}"}</code>. Without: <code>{"{files}"}</code> (changed files). Also <code>{"{source}"}</code>, <code>{"{exit_code}"}</code> (shell jobs), <code>{"{folder}"}</code>, <code>{"{project}"}</code>.</>,
+  after: <>With a pattern (one prompt per file): <code>{"{file}"}</code>, <code>{"{filename}"}</code>, <code>{"{last_line}"}</code>, <code>{"{content}"}</code>. Without: <code>{"{files}"}</code> (changed files). Also <code>{"{source}"}</code>, <code>{"{exit_code}"}</code> (shell jobs), <code>{"{folder}"}</code>, <code>{"{project}"}</code>.</>,
   schedule: <><code>{"{trigger}"}</code>, <code>{"{project}"}</code>, <code>{"{folder}"}</code>.</>,
-  watch: <><code>{"{file}"}</code> absolute path, <code>{"{filename}"}</code>, <code>{"{folder}"}</code>, <code>{"{project}"}</code>.</>,
-  inbox: <><code>{"{file}"}</code> the new item, <code>{"{filename}"}</code>, <code>{"{folder}"}</code>, <code>{"{project}"}</code>.</>,
+  watch: <><code>{"{file}"}</code> absolute path, <code>{"{filename}"}</code>, <code>{"{folder}"}</code>, <code>{"{project}"}</code>.{FILE_TEXT}</>,
+  inbox: <><code>{"{file}"}</code> the new item, <code>{"{filename}"}</code>, <code>{"{folder}"}</code>, <code>{"{project}"}</code>.{FILE_TEXT}</>,
 };
 
 interface Props {
@@ -45,7 +47,7 @@ function NodeLabel({ node }: { node: Agent }) {
     <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
       <span className="swatch" style={{ background: node.color, width: 8, height: 8 }} />
       {node.name}
-      <Typography.Text type="secondary" style={{ fontSize: 11 }}>{node.kind === "shell" ? (node.run === "job" ? "job" : "shell") : node.mode === "headless" ? "headless" : "agent"}</Typography.Text>
+      <Typography.Text type="secondary" style={{ fontSize: 11 }}>{node.kind === "shell" ? (node.run === "job" ? "job" : "shell") : node.mode === "headless" ? "headless" : node.mode === "openrouter" ? `openrouter · ${node.output}` : "agent"}</Typography.Text>
     </span>
   );
 }
@@ -73,6 +75,18 @@ export default function TriggerDialog({ trigger, projectId, nodes, initial, onCl
   const source = nodes.find((n) => n.id === form.source_id);
   const targets = nodes.filter((n) => form.target_ids.includes(n.id));
   const shellTargetsOnly = targets.length > 0 && targets.every((n) => n.kind === "shell");
+  const openRouterTargets = targets.filter((n) => n.mode === "openrouter");
+
+  // What the prompt would be right now, with the newest file matching the pattern.
+  const [preview, setPreview] = useState<{ prompt: string; file: string | null; needs_file: boolean } | null>(null);
+  useEffect(() => {
+    if (!form.prompt.includes("{")) return setPreview(null);
+    const t = setTimeout(() => {
+      api.previewTrigger({ project_id: projectId, when: form.when, source_id: form.source_id ?? null, pattern: form.pattern, prompt: form.prompt })
+        .then(setPreview).catch(() => setPreview(null));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [projectId, form.when, form.source_id, form.pattern, form.prompt]);
 
   async function submit() {
     setError(null);
@@ -184,9 +198,25 @@ export default function TriggerDialog({ trigger, projectId, nodes, initial, onCl
         </Form.Item>
 
         {!shellTargetsOnly && (
-          <Form.Item label="Prompt override (optional)" extra={<>Usually empty: each target runs its own prompt.md. Only set this to send the targets something else instead. Placeholders: {PLACEHOLDERS[form.when]}</>}>
-            <Input.TextArea autoSize={{ minRows: 3, maxRows: 12 }} style={{ fontFamily: MONO, fontSize: 13 }} value={form.prompt}
+          <Form.Item
+            label="Prompt for the targets (optional)"
+            extra={<>
+              Empty: each target runs its own prompt.md. Set it to hand the targets a prompt built from what happened,
+              e.g. <code>{"{last_line}"}</code> of the file the source wrote.
+              {openRouterTargets.length > 0 && <> For OpenRouter targets this is the user prompt, next to their system prompt.</>}
+              {" "}Placeholders: {PLACEHOLDERS[form.when]}
+            </>}
+          >
+            <Input.TextArea autoSize={{ minRows: 2, maxRows: 12 }} style={{ fontFamily: MONO, fontSize: 13 }} value={form.prompt}
               onChange={(e) => set("prompt", e.target.value)} placeholder={targets.length === 1 ? `Empty: ${targets[0].name} runs its own prompt.md` : "Empty: each target runs its own prompt.md"} />
+            {preview && (
+              <div className="trigger-preview">
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {preview.file ? <>Now, with <code>{preview.file.split("/").pop()}</code>:</> : preview.needs_file ? "No matching file yet; the placeholders are filled when the trigger fires." : "Now:"}
+                </Typography.Text>
+                <pre className="trigger-prompt">{preview.prompt || "(empty)"}</pre>
+              </div>
+            )}
           </Form.Item>
         )}
 
@@ -255,7 +285,7 @@ export default function TriggerDialog({ trigger, projectId, nodes, initial, onCl
             label: "Runs",
             children: trigger.prompt.trim() ? (
               <>
-                <Typography.Text type="warning" style={{ fontSize: 12 }}>Prompt override: the targets get this instead of their own prompt.md</Typography.Text>
+                <Typography.Text type="warning" style={{ fontSize: 12 }}>Prompt trigger: the targets get this instead of their own prompt.md (OpenRouter targets as user prompt, with their system prompt)</Typography.Text>
                 <pre className="trigger-prompt" style={{ marginTop: 6 }}>{trigger.prompt}</pre>
               </>
             ) : (

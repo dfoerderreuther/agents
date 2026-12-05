@@ -602,3 +602,12 @@ body {
 .project-settings { display: flex; flex-direction: column; border: 1px solid #1b2029; border-radius: 12px; overflow: hidden; background: #0b0d11; }
 .project-settings-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 16px; }
 .project-settings-body > .ant-form { max-width: 720px; }
+
+/* OpenRouter results in the transcript */
+.hl-file { margin: 6px 0 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 12.5px; }
+.hl-file img, .hl-file video { max-width: min(100%, 520px); max-height: 360px; border-radius: 8px; border: 1px solid #252b37; background: #0e1015; }
+.hl-file a.mono { color: #c3c8d3; }
+
+.trigger-preview { margin-top: 8px; padding: 8px 10px; border: 1px dashed #252b37; border-radius: 8px; background: #0e1015; }
+.trigger-preview .trigger-prompt { margin: 6px 0 0; }
+.trigger-node-prompt { font-size: 10.5px; color: #c3c8d3; margin-top: 5px; padding: 2px 6px; border-radius: 4px; background: #ffffff0a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

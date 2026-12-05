@@ -86,7 +86,7 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
   const running = status === "idle" || status === "busy";
   const rel = project ? relativeTo(agent.home_dir, project.folder) : null;
   const ctx = running ? agent.telemetry?.context_pct : null;
-  const tag = agent.kind === "shell" ? (agent.run === "job" ? "job" : ">_") : agent.mode === "headless" ? "-p" : null;
+  const tag = agent.kind === "shell" ? (agent.run === "job" ? "job" : ">_") : agent.mode === "headless" ? "-p" : agent.mode === "openrouter" ? agent.output ?? "text" : null;
   return (
     <div
       className={`board-node ${status === "busy" ? "busy" : ""}`}
@@ -154,6 +154,11 @@ function TriggerNodeView({ data, selected }: NodeProps<TriggerNode>) {
           </div>
         </div>
       </Flex>
+      {t.prompt.trim() && (
+        <Tooltip title={<pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12 }}>{t.prompt}</pre>}>
+          <div className="mono trigger-node-prompt">→ {t.prompt.trim().split("\n")[0]}</div>
+        </Tooltip>
+      )}
       {(t.next_run || t.last_fired) && (
         <div style={{ fontSize: 10.5, color: failed ? C.busy : C.faint, marginTop: 5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {t.when === "schedule" && t.next_run ? `next ${relTime(t.next_run)}` : null}

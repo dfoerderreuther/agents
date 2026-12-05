@@ -10,7 +10,7 @@ import {
   SettingOutlined,
   StopOutlined,
 } from "@ant-design/icons";
-import { api, type Agent, type Project } from "../lib/api";
+import { api, runsPerPrompt, type Agent, type Project } from "../lib/api";
 import { clockTime, relTime, relativeTo, shortPath, uptime } from "../lib/format";
 import { C } from "../theme";
 import StatusBadge from "./StatusBadge";
@@ -41,7 +41,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
   const { message } = App.useApp();
   const [pending, setPending] = useState<string | null>(null);
   const { status, started_at, exit_code } = agent.runtime;
-  const headless = agent.mode === "headless";
+  const headless = runsPerPrompt(agent); // claude -p or OpenRouter: transcript, no terminal
   const isJob = agent.kind === "shell" && agent.run === "job";
   const hasSession = status !== "stopped";
   const running = status === "idle" || status === "busy";
@@ -84,7 +84,8 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           )}
           <span className="path" title={agent.home_dir}>{rel != null ? `./${rel}` : shortPath(agent.home_dir, fsRoot)}</span>
           {agent.kind === "shell" && <Tooltip title={agent.command ? `${isJob ? "Job" : "Service"}: ${agent.command}` : "Shell"}><span>{isJob ? "job" : "shell"}</span></Tooltip>}
-          {headless && <Tooltip title={`Runs claude -p per prompt · ${agent.permission_mode}${agent.allowed_tools ? ` · ${agent.allowed_tools}` : ""}`}><span>headless</span></Tooltip>}
+          {agent.mode === "headless" && <Tooltip title={`Runs claude -p per prompt · ${agent.permission_mode}${agent.allowed_tools ? ` · ${agent.allowed_tools}` : ""}`}><span>headless</span></Tooltip>}
+          {agent.mode === "openrouter" && <Tooltip title={`OpenRouter · writes ${agent.output} to ./${agent.output_folder}`}><span>openrouter · {agent.output}</span></Tooltip>}
           {running && started_at && !headless && <span>up {uptime(started_at)}</span>}
           {t?.model ? <span>{t.model}</span> : agent.model && <span>{agent.model}</span>}
           {t?.context_pct != null && (
@@ -117,8 +118,8 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           </Tag>
         </Tooltip>
       )}
-      {agent.kind === "agent" && agent.prompt.trim() && (
-        <Tooltip title={<>Run its prompt now<div className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{agent.prompt.split("\n")[0].slice(0, 80)}</div></>}>
+      {agent.kind === "agent" && (agent.prompt.trim() || agent.system?.trim()) && (
+        <Tooltip title={<>Run its prompt now<div className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{(agent.prompt.trim() || agent.system || "").split("\n")[0].slice(0, 80)}</div></>}>
           <Button type="text" icon={<SendOutlined />} loading={pending === "prompt"}
             onClick={() => act("prompt", () => api.prompt(agent.id), "Prompt queued")} />
         </Tooltip>

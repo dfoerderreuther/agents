@@ -12,6 +12,7 @@ interface Props {
 
 /** Live transcript of a headless agent: prompts, replies, tool calls, results; plus a prompt box. */
 export default function Transcript({ agent, onChange }: Props) {
+  const openrouter = agent.mode === "openrouter";
   const { message } = App.useApp();
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
   const [busy, setBusy] = useState(agent.runtime.status === "busy");
@@ -92,10 +93,12 @@ export default function Transcript({ agent, onChange }: Props) {
           <div className="term-empty">
             <div>
               <div className="mono" style={{ color: "#c3c8d3", marginBottom: 6 }}>
-                <span style={{ color: agent.color }}>$</span> claude -p
+                <span style={{ color: agent.color }}>{openrouter ? "▸" : "$"}</span> {openrouter ? agent.model ?? "no model" : "claude -p"}
               </div>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                Headless agent. Each prompt (typed, scheduled or from a trigger) is one run.
+                {openrouter
+                  ? `OpenRouter agent. Each prompt (typed, scheduled or from a trigger) is one generation; the ${agent.output} is saved to ./${agent.output_folder}.`
+                  : "Headless agent. Each prompt (typed, scheduled or from a trigger) is one run."}
               </Typography.Text>
             </div>
           </div>
@@ -107,7 +110,7 @@ export default function Transcript({ agent, onChange }: Props) {
                 <div key={e.seq} className="hl-prompt" style={{ borderColor: agent.color }}>
                   <div className="hl-meta">
                     {clockTime(e.at)} · {e.source === "manual" ? "you" : e.source}
-                    {e.resumed ? " · continues conversation" : " · new conversation"}
+                    {openrouter ? "" : e.resumed ? " · continues conversation" : " · new conversation"}
                   </div>
                   <div className="hl-text">{e.text}</div>
                 </div>
@@ -147,6 +150,20 @@ export default function Transcript({ agent, onChange }: Props) {
               return <div key={e.seq} className="hl-error">{e.text}</div>;
             case "info":
               return <div key={e.seq} className="hl-meta">{e.text}</div>;
+            case "file": {
+              const url = api.rawUrl(agent.project_id, e.path);
+              return (
+                <div key={e.seq} className="hl-file">
+                  {e.mime.startsWith("image/") && e.mime !== "image/svg+xml" ? (
+                    <a href={url} target="_blank" rel="noreferrer"><img src={url} alt={e.path} /></a>
+                  ) : e.mime.startsWith("video/") ? (
+                    <video src={url} controls preload="metadata" />
+                  ) : null}
+                  <a className="mono" href={api.rawUrl(agent.project_id, e.path, true)}>{e.path}</a>
+                  <span className="hl-meta"> · {(e.size / 1024).toFixed(e.size < 10240 ? 1 : 0)} KB</span>
+                </div>
+              );
+            }
           }
         })}
         {busy && <div className="hl-meta hl-working" style={{ color: agent.color }}>working…</div>}

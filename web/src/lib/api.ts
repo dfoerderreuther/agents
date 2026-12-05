@@ -1,6 +1,20 @@
 export type Status = "stopped" | "idle" | "busy" | "exited";
-/** terminal: claude in a terminal · headless: claude -p per prompt · shell: a plain shell (optional startup command) */
-export type AgentMode = "terminal" | "headless" | "shell";
+/** terminal: claude in a terminal · headless: claude -p per prompt · shell: a plain shell (optional startup command)
+ *  · openrouter: one OpenRouter API call per prompt (text, image or video, saved as a file) */
+export type AgentMode = "terminal" | "headless" | "shell" | "openrouter";
+export type OpenRouterOutput = "text" | "image" | "video";
+
+/** One run per prompt with a transcript instead of a terminal. */
+export const runsPerPrompt = (a: { mode: AgentMode }) => a.mode === "headless" || a.mode === "openrouter";
+
+export interface OpenRouterModel {
+  id: string;
+  name: string;
+  description: string;
+  price: string | null;
+  inputs: string[];
+  options: { aspect_ratio?: string[]; resolution?: string[]; duration?: string[] };
+}
 export type PermissionMode = "acceptEdits" | "auto" | "dontAsk" | "plan" | "bypassPermissions";
 
 export type TranscriptEntry = { seq: number; at: number } & (
@@ -8,6 +22,7 @@ export type TranscriptEntry = { seq: number; at: number } & (
   | { kind: "text" | "info" | "error"; text: string }
   | { kind: "tool"; name: string; id: string; input: string }
   | { kind: "tool_result"; id: string; text: string; error: boolean }
+  | { kind: "file"; path: string; mime: string; size: number }
   | { kind: "result"; ok: boolean; subtype: string; text: string; cost_usd: number | null; duration_ms: number | null; turns: number | null; denied: string[] }
 );
 
@@ -53,6 +68,15 @@ export interface Agent {
   model: string | null;
   /** Push notification when waiting for input. "auto": only scheduled or triggered agents. */
   notify_input: "auto" | "on" | "off";
+  /** OpenRouter agents: what a run produces, where it is saved (relative to the working folder), which key. */
+  output?: OpenRouterOutput;
+  /** OpenRouter agents: system.md, sent with every run (prompt.md / a trigger's prompt is the user prompt). */
+  system?: string;
+  output_folder?: string;
+  api_key?: string | null;
+  aspect_ratio?: string | null;
+  resolution?: string | null;
+  duration?: number | null;
   runtime: {
     status: Status;
     started_at: number | null;
@@ -224,6 +248,7 @@ export type AgentInput = Pick<
   Agent,
   "name" | "color" | "home_dir" | "command" | "autostart" | "prompt" | "run" | "project_id"
   | "mode" | "permission_mode" | "allowed_tools" | "keep_conversation" | "model" | "notify_input"
+  | "output" | "system" | "output_folder" | "api_key" | "aspect_ratio" | "resolution" | "duration"
 > & { create_home?: boolean; board_x?: number; board_y?: number };
 
 export interface Project {
@@ -280,7 +305,13 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 }
 
 export const api = {
-  me: () => request<{ fs_root: string; shell: string }>("GET", "/api/me"),
+  me: () => request<{ fs_root: string; shell: string; providers: { claude: boolean; openrouter: boolean }; openrouter_keys: string[] }>("GET", "/api/me"),
+  previewTrigger: (data: { project_id: string; when: string; source_id: string | null; pattern: string; prompt: string }) =>
+    request<{ prompt: string; file: string | null; needs_file: boolean }>("POST", "/api/triggers/preview", data),
+  openRouterModels: (output: OpenRouterOutput) =>
+    request<{ models: OpenRouterModel[] }>("GET", `/api/openrouter/models?output=${output}`),
+  openRouterImagePrice: (model: string) =>
+    request<{ price: string | null }>("GET", `/api/openrouter/image-price?model=${encodeURIComponent(model)}`),
   agents: () => request<Agent[]>("GET", "/api/agents"),
   create: (data: AgentInput) => request<Agent>("POST", "/api/agents", data),
   update: (id: string, data: Partial<Omit<AgentInput, "project_id">> & { collapsed?: boolean; board_x?: number; board_y?: number; group_id?: string | null }) =>

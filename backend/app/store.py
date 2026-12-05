@@ -35,6 +35,7 @@ log = logging.getLogger("agents.store")
 
 DIR = ".agentsproject"
 KINDS = ("agent", "shell", "trigger")
+OPENROUTER_OUTPUTS = ("text", "image", "video")
 TRIGGER_WHEN = ("after", "schedule", "watch", "inbox")
 DEFAULT_INBOX = {
     "folder": "inbox/open",
@@ -175,6 +176,13 @@ def _load(project_id: str, folder: str, position: int) -> dict:
     return p
 
 
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
 def _load_node(project: dict, d: Path) -> dict:
     cfg = _read_yaml(d / "config.yaml")
     kind = cfg.get("kind") or "agent"
@@ -233,6 +241,26 @@ def _load_node(project: dict, d: Path) -> dict:
         run = cfg.get("run") or "service"
         return node | {"mode": "shell", "run": run if run in ("service", "job") else "service"}
     mode = cfg.get("mode") or "terminal"
+    if mode == "openrouter":
+        output = cfg.get("output") or "text"
+        return node | {
+            "mode": "openrouter",
+            "system": _read_text(d / "system.md"),
+            "run": None,
+            "command": "",
+            "autostart": False,
+            "model": cfg.get("model") or None,
+            "output": output if output in OPENROUTER_OUTPUTS else "text",
+            "output_folder": str(cfg.get("output_folder") or "output").strip("/") or ".",
+            "api_key": cfg.get("api_key") or None,
+            "aspect_ratio": str(cfg["aspect_ratio"]) if cfg.get("aspect_ratio") else None,
+            "resolution": str(cfg["resolution"]) if cfg.get("resolution") else None,
+            "duration": int(cfg["duration"]) if str(cfg.get("duration") or "").isdigit() else None,
+            "permission_mode": "acceptEdits",
+            "allowed_tools": None,
+            "keep_conversation": False,
+            "notify_input": cfg.get("notify_input") if cfg.get("notify_input") in ("auto", "on", "off") else "auto",
+        }
     return node | {
         "mode": mode if mode in ("terminal", "headless") else "terminal",
         "run": None,
@@ -424,6 +452,7 @@ def _unique_slug(p: dict, name: str, exclude_id: str | None = None) -> str:
 
 _RUNNABLE_KEYS = ("name", "color", "workdir", "command", "autostart")
 _AGENT_KEYS = ("mode", "model", "permission_mode", "allowed_tools", "keep_conversation", "notify_input")
+_OPENROUTER_KEYS = ("output", "output_folder", "api_key", "aspect_ratio", "resolution", "duration")
 _TRIGGER_KEYS = ("name", "color", "when", "pattern", "cron", "enabled")
 
 
@@ -445,6 +474,11 @@ def _config_of(p: dict, n: dict) -> dict:
         cfg[k] = n.get(k)
     if n["kind"] == "shell":
         cfg["run"] = n.get("run") or "service"
+    elif n.get("mode") == "openrouter":
+        for k in ("command", "autostart"):
+            cfg.pop(k, None)
+        for k in ("mode", "model", "notify_input", *_OPENROUTER_KEYS):
+            cfg[k] = n.get(k)
     else:
         for k in _AGENT_KEYS:
             cfg[k] = n.get(k)
@@ -458,9 +492,10 @@ def _save_node_config(p: dict, n: dict) -> None:
     _write_yaml(_apdir(p["folder"]) / n["slug"] / "config.yaml", _config_of(p, n))
 
 
-def _save_prompt(p: dict, n: dict) -> None:
-    path = _apdir(p["folder"]) / n["slug"] / "prompt.md"
-    text = n.get("prompt") or ""
+def _save_prompt(p: dict, n: dict, field: str = "prompt") -> None:
+    """prompt.md (every runnable node) or system.md (OpenRouter agents); empty removes the file."""
+    path = _apdir(p["folder"]) / n["slug"] / f"{field}.md"
+    text = n.get(field) or ""
     if text.strip():
         _write(path, text if text.endswith("\n") else text + "\n")
     elif path.exists():
@@ -485,17 +520,20 @@ def create_node(project_id: str, kind: str, data: dict) -> dict:
         raise StoreError("Project not found")
     if p["error"] == "Project folder does not exist":
         raise StoreError(p["error"])
-    n = {"id": new_id(), "kind": kind, "project_id": project_id, "prompt": data.get("prompt") or ""}
+    n = {"id": new_id(), "kind": kind, "project_id": project_id, "prompt": data.get("prompt") or "",
+         "system": data.get("system") or ""}
     if kind == "trigger":
         n |= {"name": data.get("name") or "trigger", "color": data.get("color"), "when": data.get("when") or "after",
               "source_id": data.get("source_id"), "target_ids": list(data.get("target_ids") or []),
               "pattern": data.get("pattern") or "", "cron": data.get("cron") or "", "enabled": data.get("enabled", True)}
     else:
-        n |= {k: data.get(k) for k in (*_RUNNABLE_KEYS, *_AGENT_KEYS, "run")}
+        n |= {k: data.get(k) for k in (*_RUNNABLE_KEYS, *_AGENT_KEYS, *_OPENROUTER_KEYS, "run")}
         n["workdir"] = _workdir_of(p, data.get("home_dir"))
     n["slug"] = _unique_slug(p, n["name"])
     _save_node_config(p, n)
     _save_prompt(p, n)
+    if n.get("mode") == "openrouter":
+        _save_prompt(p, n, "system")
     if data.get("board_x") is not None:
         p["_board"]["nodes"][n["slug"]] = {"x": data["board_x"], "y": data["board_y"]}
         _save_board(p)
@@ -514,7 +552,7 @@ def update_node(node_id: str, data: dict) -> dict:
     data = {k: v for k, v in data.items() if k not in layout_keys}
     if "home_dir" in data:
         data["workdir"] = _workdir_of(p, data.pop("home_dir"))
-    keys = (*_TRIGGER_KEYS, "source_id", "target_ids") if n["kind"] == "trigger" else (*_RUNNABLE_KEYS, *_AGENT_KEYS, "run")
+    keys = (*_TRIGGER_KEYS, "source_id", "target_ids") if n["kind"] == "trigger" else (*_RUNNABLE_KEYS, *_AGENT_KEYS, *_OPENROUTER_KEYS, "run")
     config_changed = any(k in data and data[k] != n.get(k) for k in keys)
     for k in keys:
         if k in data:
@@ -541,6 +579,9 @@ def update_node(node_id: str, data: dict) -> dict:
     if "prompt" in data and data["prompt"] != cur.get("prompt"):
         n["prompt"] = data["prompt"] or ""
         _save_prompt(p, n)
+    if "system" in data and data["system"] != cur.get("system"):
+        n["system"] = data["system"] or ""
+        _save_prompt(p, n, "system")
     if layout:
         entry = p["_board"]["nodes"].setdefault(n["slug"], {})
         for k, v in layout.items():

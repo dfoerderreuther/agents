@@ -123,7 +123,7 @@ async def raw_file(project_id: str, path: str, download: bool = False):
         raise HTTPException(400, "Not a file")
     media = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
     # Never render HTML/SVG from the app's origin inline: download them instead.
-    inline_ok = media.startswith("image/") and media != "image/svg+xml" or media == "application/pdf"
+    inline_ok = (media.startswith("image/") and media != "image/svg+xml") or media.startswith("video/") or media == "application/pdf"
     return FileResponse(
         p, media_type=media if inline_ok else "application/octet-stream",
         filename=p.name, content_disposition_type="attachment" if download or not inline_ok else "inline",

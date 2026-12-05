@@ -187,11 +187,19 @@ adds a target; dragging from a node to an *after* trigger makes it the source. E
   - **inbox**: a new item in the project's inbox (optionally matching a glob).
 - **Targets**: one or more nodes. Agents get the prompt; shell jobs run; services are started if
   they aren't running.
-- **Prompt override** (`prompt.md` of the trigger), usually empty: each target then runs its own
-  `prompt.md`, which is where a node's work is described. Set it only to send something else. Placeholders:
+- **Prompt for the targets** (`prompt.md` of the trigger), optional: empty, each target runs its own
+  `prompt.md`, which is where a node's work is described. Set, the trigger is a *prompt trigger*: it
+  builds the prompt from what happened and the targets get that instead. Placeholders:
   `{file}` (absolute path; nothing is copied), `{filename}`, `{files}` (changed files, or
-  "(none)"), `{folder}`, `{source}`, `{trigger}`, `{project}`, `{exit_code}`.
-- *Run now* fires it by hand; *Enabled* switches it off without deleting it.
+  "(none)"), `{folder}`, `{source}`, `{trigger}`, `{project}`, `{exit_code}`, and from the file's
+  text `{last_line}` (last non-empty line) and `{content}`. The dialog previews the prompt with the
+  newest matching file; the board shows it on the trigger (`→ {last_line}`).
+- *Run now* fires it by hand, with the newest file matching its pattern; *Enabled* switches it off
+  without deleting it.
+
+Example: `last-name` writes `names.md` → trigger *after last-name*, pattern `names.md`, prompt
+`{last_line}` → OpenRouter agent `portrait` (image) with the system prompt "Create a portrait photo
+of this person". Every new name becomes a portrait in `portraits/`.
 
 Details:
 
@@ -250,6 +258,37 @@ and *New conversation*.
   `backend/.runtime/transcripts/` (last 1000 entries per agent).
 - Headless runs don't report the 5h/7d usage figures (the status line only runs interactively).
   They are still counted in the account-wide figures the next terminal agent reports.
+
+## OpenRouter agents
+
+**New node → OpenRouter agent** (offered once an OpenRouter key exists under Settings → API keys,
+or `OPENROUTER_API_KEY` is set; **Claude agent** is offered while claude is signed in). Each prompt
+is one generation through the OpenRouter API:
+
+- **System prompt** (`system.md`): sent with every run. **User prompt** (`prompt.md`, optional): used
+  by *Run* and by triggers without a prompt of their own; a prompt trigger's text replaces it. Text
+  models get them as system and user message; image and video models get one prompt, system first.
+- **Output**: *text* (chat completion, saved as `.md`), *image* or *video* (a job at OpenRouter,
+  checked every 10 s until the video is ready, then downloaded).
+- **Model**: picked from OpenRouter's live model list for that output, with price; image and video
+  models offer their own aspect ratios, resolutions and durations.
+- **Output folder** (relative to the working folder, default `output`): every run writes a new file
+  `<node>_<date>_<time>.<ext>`. An `after` trigger with a pattern like `*.png` passes it on.
+- **Trigger files** go along with the prompt: text files are appended, images are sent as image input
+  (reference image, or the first frame of a video) when the model takes images.
+- **API key**: the default key or a named one (by name in `config.yaml`).
+
+The transcript shows prompts, replies, the generated image or video and the cost per run.
+
+```yaml
+# .agentsproject/cover-image/config.yaml
+kind: agent
+mode: openrouter
+model: qwen/qwen-image-2.1-turbo
+output: image          # text | image | video
+output_folder: output
+aspect_ratio: "16:9"   # optional; also resolution, duration (video), api_key
+```
 
 ## Settings and notifications
 
@@ -353,13 +392,13 @@ backend/   FastAPI app (app/):
              main.py        API + websocket          sessions.py   terminal sessions (PTY, pyte screen)
              store.py       .agentsproject files     inbox.py      inbox API + monitor
              files.py       project file browser API
-             apikeys.py     OpenRouter API keys (settings)
+             apikeys.py     OpenRouter API keys      openrouter.py OpenRouter agents (models, runs)
              headless.py    claude -p runs           scheduler.py  cron + prompt queue
              triggers.py    after / watch / inbox    notify.py     ntfy, login check
              telemetry.py   --settings for agents    auth.py       session check against auth service
              statusline_hook.py, event_hook.py       hook commands run inside agent sessions
 web/       React + Ant Design UI (src/components): Dashboard, Board (React Flow), AgentCard,
-           Terminal (xterm.js), Transcript, FileBrowser + FileViewer, InboxView, AgentDialog,
+           Terminal (xterm.js), Transcript, FileBrowser + FileViewer, InboxView, AgentDialog (+ OpenRouterFields),
            ProjectDialog, TriggerDialog, FolderPicker, UsageWidget, SettingsPage (+ ApiKeysCard, UsersSection),
            ChangePasswordDialog, Login, ErrorBoundary
 ```

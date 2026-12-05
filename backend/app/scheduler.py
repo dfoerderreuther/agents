@@ -93,13 +93,22 @@ async def run_prompt(node_id: str, text: str | None = None, source: str = "manua
         if node["mode"] == "shell":
             return _record(node_id, source, await _run_shell(node, env))
         prompt = (text or node.get("prompt") or "").strip()
-        if not prompt:
+        if not prompt and node["mode"] == "openrouter" and ((node.get("system") or "").strip() or (env or {}).get("AGENTS_FILE")):
+            pass  # an OpenRouter agent may run on its system prompt (and a trigger file) alone
+        elif not prompt:
             return _record(node_id, source, "skipped: empty prompt (the node has no prompt.md)")
 
         if node["mode"] == "headless":
             from .headless import headless
             _record(node_id, source, "running")
             return _record(node_id, source, await headless.get(node_id).run(node, prompt, source), ran=True)
+        if node["mode"] == "openrouter":
+            from .headless import headless
+            _record(node_id, source, "running")
+            env = env or {}
+            result = await headless.get(node_id).run(node, prompt, source, file=env.get("AGENTS_FILE"),
+                                                     attach_text=env.get("AGENTS_ATTACH") != "0")
+            return _record(node_id, source, result, ran=True)
 
         session = manager.get(node_id)
         if not session or not session.alive:

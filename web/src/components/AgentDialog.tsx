@@ -4,11 +4,12 @@ import { DeleteOutlined } from "@ant-design/icons";
 import { api, type Agent, type AgentInput, type PermissionMode, type Project } from "../lib/api";
 import { SWATCHES, nodeSlug, relativeTo, shortPath, slugify } from "../lib/format";
 import { MONO } from "../theme";
+import OpenRouterFields from "./OpenRouterFields";
 
 interface Props {
   agent?: Agent;
-  /** New nodes: agent (Claude) or shell. */
-  kind?: "agent" | "shell";
+  /** New nodes: agent (Claude), OpenRouter agent or shell. */
+  kind?: "agent" | "shell" | "openrouter";
   projects: Project[];
   defaultProjectId: string;
   fsRoot: string;
@@ -39,21 +40,31 @@ const PERMISSION_OPTIONS: { value: PermissionMode; label: string; hint: string }
 
 export default function AgentDialog({ agent, kind = "agent", projects, defaultProjectId, fsRoot, position, inline = false, onClose, onSaved, onDeleted }: Props) {
   const isShell = agent ? agent.kind === "shell" : kind === "shell";
+  const isOpenRouter = agent ? agent.mode === "openrouter" : kind === "openrouter";
   const [form, setForm] = useState<AgentInput>({
     name: agent?.name ?? "",
     color: agent?.color ?? SWATCHES[Math.floor(Math.random() * SWATCHES.length)],
     home_dir: agent?.home_dir ?? "",
-    command: agent?.command ?? (isShell ? "" : "claude"),
+    command: agent?.command ?? (isShell || isOpenRouter ? "" : "claude"),
     autostart: agent?.autostart ?? false,
     prompt: agent?.prompt ?? "",
     run: agent?.run ?? (isShell ? "service" : null),
     project_id: agent ? agent.project_id : defaultProjectId,
-    mode: agent?.mode ?? (isShell ? "shell" : "terminal"),
+    mode: agent?.mode ?? (isShell ? "shell" : isOpenRouter ? "openrouter" : "terminal"),
     permission_mode: agent?.permission_mode ?? "acceptEdits",
     allowed_tools: agent?.allowed_tools ?? "",
     keep_conversation: agent?.keep_conversation ?? true,
     model: agent?.model ?? null,
     notify_input: agent?.notify_input ?? "auto",
+    ...(isOpenRouter ? {
+      output: agent?.output ?? "text",
+      system: agent?.system ?? "",
+      output_folder: agent?.output_folder ?? "output",
+      api_key: agent?.api_key ?? null,
+      aspect_ratio: agent?.aspect_ratio ?? null,
+      resolution: agent?.resolution ?? null,
+      duration: agent?.duration ?? null,
+    } : {}),
   });
   const commandSetsModel = /(^|\s)--model(\s|=)/.test(form.command);
   const headless = form.mode === "headless";
@@ -81,6 +92,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
   async function submit() {
     if (!form.name.trim()) return setError("Give the node a name");
     if (!project) return setError("Pick a project");
+    if (isOpenRouter && !form.model) return setError("Pick a model");
     let home = project.folder;
     if (useSub) {
       if (!subValid) return setError("Enter a subfolder name inside the project folder");
@@ -94,6 +106,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
       create_home: useSub,
       allowed_tools: form.allowed_tools?.trim() || null,
       model: form.model?.trim() || null,
+      ...(isOpenRouter ? { output_folder: form.output_folder?.trim().replace(/^\.\/|\/+$/g, "") || "output" } : {}),
     };
     try {
       if (agent) {
@@ -125,14 +138,14 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           )}
           <div style={{ flex: 1 }} />
           {!inline && <Button onClick={onClose}>Cancel</Button>}
-          <Button type="primary" loading={saving} onClick={submit}>{agent ? "Save" : isShell ? "Create shell" : "Create agent"}</Button>
+          <Button type="primary" loading={saving} onClick={submit}>{agent ? "Save" : isShell ? "Create shell" : isOpenRouter ? "Create OpenRouter agent" : "Create agent"}</Button>
         </Flex>
   );
   const body = (
       <Form layout="vertical" requiredMark={false} style={{ marginTop: 18 }}>
         <Flex gap={12} align="flex-end">
           <Form.Item label="Name" style={{ flex: 1 }} extra={<>Configuration in <code>.agentsproject/{form.name.trim() ? nodeSlug(form.name) : "…"}</code></>}>
-            <Input autoFocus={!inline} maxLength={60} placeholder={isShell ? "e.g. dev-server" : "e.g. docs-writer"} value={form.name} onChange={(e) => set("name", e.target.value)} onPressEnter={submit} />
+            <Input autoFocus={!inline} maxLength={60} placeholder={isShell ? "e.g. dev-server" : isOpenRouter ? "e.g. cover-image" : "e.g. docs-writer"} value={form.name} onChange={(e) => set("name", e.target.value)} onPressEnter={submit} />
           </Form.Item>
           <Form.Item label="Color">
             <ColorPicker
@@ -207,7 +220,9 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           </Form.Item>
         ) : null}
 
-        {shell ? (
+        {isOpenRouter ? (
+          <OpenRouterFields form={form} set={set} workdir={useSub ? sub.replace(/\/+$/, "") || "." : "."} />
+        ) : shell ? (
           <Form.Item
             label="Runs as"
             extra={form.run === "job"
@@ -238,7 +253,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           </Form.Item>
         )}
 
-        <Form.Item
+        {!isOpenRouter && <Form.Item
           label={shell ? (form.run === "job" ? "Command" : "Startup command (optional)") : "Command"}
           extra={headless
             ? <span>Must start with <code>claude</code>; options like <code>--model opus</code> are kept. <code>-p</code>, output format and session flags are added per run.</span>
@@ -251,10 +266,10 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           <Input prefix={<span style={{ color: form.color, fontFamily: MONO }}>$</span>} style={{ fontFamily: MONO, fontSize: 13 }}
             placeholder={shell ? (form.run === "job" ? "npm test" : "npm run dev") : "claude"}
             value={form.command} onChange={(e) => set("command", e.target.value)} />
-        </Form.Item>
+        </Form.Item>}
 
         {!shell && (<>
-        <Form.Item
+        {!isOpenRouter && <Form.Item
           label="Model"
           extra={commandSetsModel ? "The command sets --model; it wins over this choice." : "Pick an alias or type a full model name. Empty: claude's default. Running terminal agents pick it up at their next start."}
         >
@@ -267,11 +282,11 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             allowClear
             style={{ fontFamily: MONO }}
           />
-        </Form.Item>
+        </Form.Item>}
 
         <Form.Item
-          label="Notify when it needs input"
-          extra={headless
+          label={isOpenRouter ? "Notify when a run fails" : "Notify when it needs input"}
+          extra={isOpenRouter ? "Push notification (see Settings) when a generation fails." : headless
             ? "Push notification (see Settings) when a run fails or a tool was denied."
             : "Push notification (see Settings) when it waits at a permission prompt, a question or another decision."}
         >
@@ -285,14 +300,32 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             ]}
           />
         </Form.Item>
+        {isOpenRouter && (
+          <Form.Item
+            label="System prompt (system.md)"
+            extra="Sent with every run: the instructions, e.g. the style. For text models it is the system message; for images and videos it goes in front of the prompt."
+          >
+            <Input.TextArea
+              autoSize={{ minRows: 3, maxRows: 12 }}
+              style={{ fontFamily: MONO, fontSize: 13 }}
+              placeholder={form.output === "image" ? "Create a portrait photo of this person: studio light, neutral background, 85 mm." : "You write short, friendly product descriptions."}
+              value={form.system ?? ""}
+              onChange={(e) => set("system", e.target.value)}
+            />
+          </Form.Item>
+        )}
         <Form.Item
-          label="Prompt (prompt.md)"
-          extra="What this agent does when it runs: used by the Run button and by triggers and schedules that have no prompt of their own."
+          label={isOpenRouter ? "User prompt (prompt.md, optional)" : "Prompt (prompt.md)"}
+          extra={isOpenRouter
+            ? "Used by the Run button and by triggers without a prompt of their own. A trigger with a prompt (e.g. {last_line} of a file) replaces it. A file from a trigger goes along: text is appended, images are image input."
+            : "What this agent does when it runs: used by the Run button and by triggers and schedules that have no prompt of their own."}
         >
           <Input.TextArea
             autoSize={{ minRows: 3, maxRows: 12 }}
             style={{ fontFamily: MONO, fontSize: 13 }}
-            placeholder="Check open issues labelled 'bug' and summarise what changed since yesterday."
+            placeholder={isOpenRouter
+              ? form.output === "image" ? "Max Klee" : form.output === "video" ? "Slow drone shot over a misty forest at sunrise" : "Summarise the attached file in five bullet points."
+              : "Check open issues labelled 'bug' and summarise what changed since yesterday."}
             value={form.prompt}
             onChange={(e) => set("prompt", e.target.value)}
           />
@@ -335,7 +368,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
               </span>
             </Flex>
           </>
-        ) : shell && form.run === "job" ? null : (
+        ) : (shell && form.run === "job") || isOpenRouter ? null : (
           <Flex align="center" gap={12} style={{ marginBottom: 20 }}>
             <Switch size="small" checked={form.autostart} onChange={(v) => set("autostart", v)} />
             <span>Start automatically when the server starts</span>
@@ -367,7 +400,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
       title={
         <Flex align="center" gap={10}>
           <span className="agent-bar" style={{ background: form.color, height: 20, boxShadow: `0 0 12px ${form.color}66` }} />
-          {agent ? `Configure ${agent.name}` : isShell ? "New shell" : "New agent"}
+          {agent ? `Configure ${agent.name}` : isShell ? "New shell" : isOpenRouter ? "New OpenRouter agent" : "New Claude agent"}
         </Flex>
       }
       footer={footer}

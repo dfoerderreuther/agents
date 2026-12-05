@@ -3,6 +3,7 @@
 Keys are write-only: the API returns a name, a short hint (last 4 characters) and timestamps,
 never the key itself. `secret(id)` is for backend code that calls the provider.
 """
+import os
 import time
 import uuid
 
@@ -35,6 +36,20 @@ def secret(key_id: str | None = None) -> str | None:
         return next((k["key"] for k in keys if k["id"] == key_id), None)
     k = next((k for k in keys if k.get("default")), keys[0] if keys else None)
     return k["key"] if k else None
+
+
+def secret_named(name: str | None) -> str | None:
+    """The key with this name (node config refers to keys by name; None if there is no such key).
+    Without a name: the default key, else the OPENROUTER_API_KEY environment variable."""
+    keys = _all()
+    if name:
+        k = next((k for k in keys if k["name"].lower() == name.lower()), None)
+        return k["key"] if k else None
+    return secret() or os.environ.get("OPENROUTER_API_KEY") or None
+
+
+def available() -> bool:
+    return bool(_all() or os.environ.get("OPENROUTER_API_KEY"))
 
 
 def add(name: str, key: str) -> dict:
