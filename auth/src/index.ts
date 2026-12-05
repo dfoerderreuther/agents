@@ -30,9 +30,10 @@ if (!process.env.BETTER_AUTH_SECRET) {
   console.log("[auth] generated BETTER_AUTH_SECRET into .env");
 }
 
+const HTTPS = Boolean(process.env.HTTPS_CERT && process.env.HTTPS_KEY);
 const PUBLIC_URL =
   process.env.PUBLIC_URL ||
-  `http://${process.env.PUBLIC_HOST || "localhost"}:${process.env.WEB_PORT || 8700}`;
+  `${HTTPS ? "https" : "http"}://${process.env.PUBLIC_HOST || "localhost"}:${process.env.WEB_PORT || 8700}`;
 const PORT = Number(process.env.AUTH_PORT || 8711);
 
 const db = new Database(resolve(root, "auth/auth.db"));

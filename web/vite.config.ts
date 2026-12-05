@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 
 // Ports and the public host name come from the repo's .env (see .env.example).
 export default defineConfig(({ mode }) => {
@@ -9,6 +10,11 @@ export default defineConfig(({ mode }) => {
   const authPort = Number(env.AUTH_PORT || 8711);
   const publicHost = env.PUBLIC_HOST || "localhost";
   const local = publicHost === "localhost";
+  // HTTPS when a certificate is configured (e.g. mkcert: ~/cert/<host>.pem + <host>-key.pem).
+  const https =
+    env.HTTPS_CERT && env.HTTPS_KEY
+      ? { cert: readFileSync(env.HTTPS_CERT), key: readFileSync(env.HTTPS_KEY) }
+      : undefined;
 
   // One origin for the browser: auth, API and terminal websockets are proxied.
   return {
@@ -18,6 +24,7 @@ export default defineConfig(({ mode }) => {
       host: env.WEB_BIND || (local ? "127.0.0.1" : "0.0.0.0"),
       port: webPort,
       strictPort: true,
+      https,
       allowedHosts: local ? undefined : [publicHost],
       proxy: {
         "/api/auth": { target: `http://127.0.0.1:${authPort}`, xfwd: true },

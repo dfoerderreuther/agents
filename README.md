@@ -37,7 +37,12 @@ npm run dev                    # starts all three services
 Open **http://localhost:8700** (use `localhost`, not `127.0.0.1`: the websocket origin check
 compares against `PUBLIC_URL`). To serve under a machine name instead, set `PUBLIC_HOST` in `.env`
 (e.g. `PUBLIC_HOST=myhost`, then open `http://myhost:8700`). Sign in as **admin / admin**; you are asked to choose a new
-password right away. There is no public sign-up: admins add accounts under the avatar menu →
+password right away.
+
+**HTTPS.** Set `HTTPS_CERT` and `HTTPS_KEY` in `.env` to a certificate for `PUBLIC_HOST`, for
+example one made with [mkcert](https://github.com/FiloSottile/mkcert) (`mkcert myhost`). The app
+is then served at `https://myhost:8700`. The browser has to trust the issuing CA. Auth, API and
+websockets stay on plain loopback HTTP behind Vite's proxy. There is no public sign-up: admins add accounts under the avatar menu →
 **Users** (username, display name, temporary password, role). Admins can also change roles, set a
 temporary password, block and delete users. Users with a temporary password must change it at their
 next sign-in. Everyone can change their own password from the avatar menu.
@@ -50,9 +55,10 @@ Configuration lives in `.env` (see `.env.example`). `BETTER_AUTH_SECRET` is gene
 | Variable | Default | Meaning |
 |---|---|---|
 | `PUBLIC_HOST` | `localhost` | Host name the browser uses; anything else makes Vite listen on all interfaces and allow that host |
+| `HTTPS_CERT`, `HTTPS_KEY` | unset | Absolute paths to a certificate and key (e.g. mkcert) for `PUBLIC_HOST`; when both are set, the web server speaks https |
 | `WEB_PORT` | `8700` | Web (Vite) port, the one you open |
 | `AUTH_PORT` | `8711` | Auth service port |
-| `PUBLIC_URL` | `http://$PUBLIC_HOST:$WEB_PORT` | Origin the browser uses (trusted origin, websocket origin check); override behind a reverse proxy |
+| `PUBLIC_URL` | `http(s)://$PUBLIC_HOST:$WEB_PORT` | Origin the browser uses (trusted origin, websocket origin check); override behind a reverse proxy |
 | `WEB_BIND` | `127.0.0.1` / `0.0.0.0` | Vite listen address (loopback for `localhost`, all interfaces otherwise) |
 | `AGENTS_FS_ROOT` | `$HOME` | Project and agent folders must live inside this directory |
 | `AGENTS_SCROLLBACK_BYTES` | `524288` | Output kept per session and replayed to new viewers |
