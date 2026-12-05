@@ -569,3 +569,8 @@ body {
 .settings-head { padding-bottom: 14px; margin-bottom: 22px; border-bottom: 1px solid #1b2029; display: flex; flex-direction: column; gap: 4px; }
 .settings-subhead { padding-bottom: 8px; margin: 8px 0 16px; border-bottom: 1px solid #161a22; }
 .settings-subhead:not(:first-child) { margin-top: 30px; }
+
+/* Project Settings tab */
+.project-settings { display: flex; flex-direction: column; border: 1px solid #1b2029; border-radius: 12px; overflow: hidden; background: #0b0d11; }
+.project-settings-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 24px 16px; }
+.project-settings-body > .ant-form { max-width: 720px; }

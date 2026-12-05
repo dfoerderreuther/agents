@@ -48,7 +48,7 @@ interface Props {
 
 /** "all" | project id. Mirrored in the URL hash: #p/<id>[/inbox|/files]. */
 type View = string;
-type Tab = "inbox" | "config" | "files" | "history";
+type Tab = "inbox" | "config" | "files" | "history" | "settings";
 
 /** #settings/<section>: the settings page (null when not shown). */
 function readSettings(): SettingsSection | null {
@@ -60,7 +60,7 @@ function readHash(): { view: View; tab: Tab } {
   const h = decodeURIComponent(window.location.hash.slice(1));
   if (!h.startsWith("p/")) return { view: "all", tab: "config" };
   const [id, tab] = h.slice(2).split("/");
-  return { view: id, tab: tab === "inbox" || tab === "files" || tab === "history" ? tab : "config" };
+  return { view: id, tab: tab === "inbox" || tab === "files" || tab === "history" || tab === "settings" ? tab : "config" };
 }
 
 function stats(list: Agent[]) {
@@ -100,6 +100,8 @@ function SideLabel({ icon, name, count, busy, paused, inbox }: { icon: React.Rea
 }
 
 export default function Dashboard({ user, onUserChanged }: Props) {
+  // Collaborators only work in project inboxes (the backend enforces it; this hides the rest).
+  const collab = user.role === "collaborator";
   const [settings, setSettings] = useState<SettingsSection | null>(readSettings);
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -164,6 +166,12 @@ export default function Dashboard({ user, onUserChanged }: Props) {
 
   const refresh = useCallback(async () => {
     try {
+      if (collab) {
+        setProjects(await api.projects());
+        setAgents([]);
+        setOffline(false);
+        return;
+      }
       const [a, p, u, t, g] = await Promise.all([api.agents(), api.projects(), api.usage(), api.triggers(), api.groups()]);
       setGroups(g);
       setAgents(a);
@@ -175,7 +183,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
       if ((e as { status?: number }).status === 401) window.location.reload();
       setOffline(true);
     }
-  }, []);
+  }, [collab]);
 
   useEffect(() => {
     api.me().then((m) => setFsRoot(m.fs_root)).catch(() => {});
@@ -200,6 +208,12 @@ export default function Dashboard({ user, onUserChanged }: Props) {
   const local = stats(visible ?? []);
   const anyExpanded = visible?.some((a) => !a.collapsed);
   const firstRun = agents !== null && agents.length === 0 && projects.length === 0;
+  // collaborators: a project (never "all") and only its inbox
+  const shownTab: Tab = collab ? "inbox" : tab;
+  useEffect(() => {
+    if (collab && !settings && effectiveView === "all" && projects.length) setView(projects[0].id, "inbox");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collab, settings, effectiveView, projects.length]);
   const setMode = (m: "board" | "list") => {
     localStorage.setItem("agents.view", m);
     setModeState(m);
@@ -229,17 +243,36 @@ export default function Dashboard({ user, onUserChanged }: Props) {
     await Promise.all(visible.map((a) => api.update(a.id, { collapsed })));
   }
 
+  const newNode = (size?: "small") =>
+    targetProject && (
+      <Dropdown
+        trigger={["click"]}
+        menu={{
+          items: [
+            { key: "agent", icon: <RobotOutlined />, label: "Agent", extra: "Claude", onClick: () => setEditing("agent") },
+            { key: "shell", icon: <CodeOutlined />, label: "Shell", extra: "service or job", onClick: () => setEditing("shell") },
+            { key: "trigger", icon: <ThunderboltFilled />, label: "Trigger", extra: "after, schedule, watch, inbox",
+              onClick: () => setTriggerEdit({ projectId: targetProject.id }) },
+          ],
+        }}
+      >
+        <Button type="primary" size={size} icon={<PlusOutlined />}>New node</Button>
+      </Dropdown>
+    );
+
   const menuItems: MenuProps["items"] = [
-    { key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All nodes" count={global.total} busy={global.busy} /> },
+    ...(collab ? [] : [{ key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All nodes" count={global.total} busy={global.busy} /> }]),
     {
       type: "group",
       key: "projects",
       label: (
         <Flex justify="space-between" align="center">
           <span className="section-label">Projects</span>
-          <Tooltip title="New project">
-            <Button type="text" size="small" icon={<PlusOutlined />} onClick={() => setEditingProject("new")} />
-          </Tooltip>
+          {!collab && (
+            <Tooltip title="New project">
+              <Button type="text" size="small" icon={<PlusOutlined />} onClick={() => setEditingProject("new")} />
+            </Tooltip>
+          )}
         </Flex>
       ),
       children: [
@@ -282,7 +315,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
           <div className="logo-mark"><CodeOutlined /></div>
           <span className="mono" style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em" }}>agents</span>
         </Flex>
-        {global.total > 0 && (
+        {global.total > 0 && !collab && (
           <div className="stat-row" style={{ borderLeft: "1px solid #1b2029", paddingLeft: 18 }}>
             <span><b>{projects.length}</b> projects</span>
             <span><b>{global.total}</b> nodes</span>
@@ -292,7 +325,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
         )}
         {offline && <Tag color="error" variant="filled">backend unreachable</Tag>}
         <div style={{ flex: 1 }} />
-        <UsageWidget usage={usage} />
+        {!collab && <UsageWidget usage={usage} />}
         <Dropdown
           trigger={["click"]}
           menu={{
@@ -342,16 +375,18 @@ export default function Dashboard({ user, onUserChanged }: Props) {
               onClick={(e) => setView(e.key)}
               items={menuItems}
             />
-            <div style={{ padding: "8px 16px" }}>
-              <Button block type="dashed" icon={<FolderAddOutlined />} onClick={() => setEditingProject("new")}>
-                New project
-              </Button>
-            </div>
+            {!collab && (
+              <div style={{ padding: "8px 16px" }}>
+                <Button block type="dashed" icon={<FolderAddOutlined />} onClick={() => setEditingProject("new")}>
+                  New project
+                </Button>
+              </div>
+            )}
           </div>
         </Layout.Sider>
 
         <Layout.Content className="main-content">
-          {firstRun ? (
+          {firstRun && !collab ? (
             <Empty
               style={{ marginTop: 100 }}
               image={<div className="logo-mark" style={{ width: 64, height: 64, fontSize: 30, margin: "0 auto" }}><CodeOutlined /></div>}
@@ -382,21 +417,21 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                       </Typography.Title>
                       {current?.paused && <Tag icon={<PauseCircleOutlined />} variant="filled">paused</Tag>}
                     </Flex>
-                    <div className="stat-row" style={{ marginTop: 6 }}>
+                    {!collab && <div className="stat-row" style={{ marginTop: 6 }}>
                       {current && <span title={current.folder}>{shortPath(current.folder, fsRoot)}</span>}
                       <span><b>{local.total}</b> nodes</span>
                       <span><b>{visibleTriggers.length}</b> triggers</span>
                       <span><b style={{ color: C.idle }}>{local.running}</b> running</span>
                       <span><b style={{ color: C.busy }}>{local.busy}</b> working</span>
                       <span><b>{scheduledCount}</b> scheduled</span>
-                    </div>
+                    </div>}
                     {current?.description && (
                       <Typography.Paragraph type="secondary" style={{ marginTop: 10, marginBottom: 0, maxWidth: 820, whiteSpace: "pre-line" }}>
                         {current.description}
                       </Typography.Paragraph>
                     )}
                   </div>
-                  <Flex gap={8} wrap>
+                  {!collab && <Flex gap={8} wrap>
                     {current && (current.paused ? (
                       <Tooltip title="Schedules, triggers and autostart work again">
                         <Button icon={<PlayCircleOutlined style={{ color: C.idle }} />} onClick={() => setPaused(current, false)}>Activate</Button>
@@ -411,25 +446,8 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                         <Button icon={<PauseCircleOutlined />}>Pause</Button>
                       </Popconfirm>
                     ))}
-                    {current && (
-                      <Button icon={<SettingOutlined />} onClick={() => setEditingProject(current)}>Project</Button>
-                    )}
-                    {targetProject && (
-                      <Dropdown
-                        trigger={["click"]}
-                        menu={{
-                          items: [
-                            { key: "agent", icon: <RobotOutlined />, label: "Agent", extra: "Claude", onClick: () => setEditing("agent") },
-                            { key: "shell", icon: <CodeOutlined />, label: "Shell", extra: "service or job", onClick: () => setEditing("shell") },
-                            { key: "trigger", icon: <ThunderboltFilled />, label: "Trigger", extra: "after, schedule, watch, inbox",
-                              onClick: () => setTriggerEdit({ projectId: targetProject.id }) },
-                          ],
-                        }}
-                      >
-                        <Button type="primary" icon={<PlusOutlined />}>New node</Button>
-                      </Dropdown>
-                    )}
-                  </Flex>
+                    {!current && newNode()}
+                  </Flex>}
                 </div>
 
                 {current?.error && (
@@ -441,15 +459,18 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                 {current && (
                   <Tabs
                     className="project-tabs"
-                    activeKey={tab}
+                    activeKey={shownTab}
                     onChange={(k) => setView(current.id, k as Tab)}
                     items={[
                       { key: "inbox", label: <span><InboxOutlined /> Inbox {current.inbox_count ? <Badge count={current.inbox_count} size="small" color="#c8f560" style={{ color: "#0b0d11", boxShadow: "none", marginLeft: 4 }} /> : null}</span> },
-                      { key: "config", label: <span><ApartmentOutlined /> Configuration</span> },
-                      { key: "files", label: <span><FolderOpenOutlined /> Files</span> },
-                      { key: "history", label: <span><HistoryOutlined /> History</span> },
+                      ...(collab ? [] : [
+                        { key: "config", label: <span><ApartmentOutlined /> Configuration</span> },
+                        { key: "files", label: <span><FolderOpenOutlined /> Files</span> },
+                        { key: "history", label: <span><HistoryOutlined /> History</span> },
+                        { key: "settings", label: <span><SettingOutlined /> Settings</span> },
+                      ]),
                     ]}
-                    tabBarExtraContent={tab === "config" ? (
+                    tabBarExtraContent={shownTab === "config" ? (
                       <Flex gap={8}>
                         {mode === "list" && visible.length > 1 && (
                           <Button size="small" icon={anyExpanded ? <CompressOutlined /> : <ExpandOutlined />} onClick={() => setAllCollapsed(!!anyExpanded)}>
@@ -465,14 +486,30 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                             { value: "list", icon: <BarsOutlined />, label: "List" },
                           ]}
                         />
+                        {newNode("small")}
                       </Flex>
                     ) : null}
                   />
                 )}
 
                 <div className={`tab-body ${current && tab === "config" && mode === "list" ? "tab-body-scroll" : ""}`}>
-                {current && tab === "inbox" ? (
-                  <InboxView project={current} onChanged={refresh} onConfigure={() => setEditingProject(current)} />
+                {collab && !current ? (
+                  <Empty style={{ padding: 60 }} description={projects.length ? "Pick a project on the left to see its inbox." : "No projects yet."} />
+                ) : current && shownTab === "inbox" ? (
+                  <InboxView project={current} onChanged={refresh} onConfigure={collab ? undefined : () => setView(current.id, "settings")} />
+                ) : current && shownTab === "settings" ? (
+                  <ProjectDialog
+                    key={current.id}
+                    inline
+                    project={current}
+                    fsRoot={fsRoot}
+                    onClose={() => setView(current.id)}
+                    onSaved={(p) => {
+                      if (p) message.success("Project saved");
+                      else setView("all"); // removed from the app
+                      refresh();
+                    }}
+                  />
                 ) : current && tab === "files" ? (
                   <FileBrowser key={current.id} project={current} />
                 ) : current && tab === "history" ? (

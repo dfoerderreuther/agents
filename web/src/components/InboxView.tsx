@@ -9,7 +9,8 @@ import FileViewer from "./FileViewer";
 interface Props {
   project: Project;
   onChanged: () => void;
-  onConfigure: () => void;
+  /** Opens the project's inbox settings; not given for users who can't change them. */
+  onConfigure?: () => void;
 }
 
 /** Items waiting for review: list on the left, viewer/editor and inbox actions on the right. */
@@ -82,7 +83,7 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
           </>
         }
       >
-        <Button onClick={onConfigure}>Inbox settings</Button>
+        {onConfigure && <Button onClick={onConfigure}>Inbox settings</Button>}
       </Empty>
     );
   }
@@ -112,7 +113,7 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
       <div className="inbox-main">
         <Flex align="center" gap={8} wrap className="inbox-actions">
           <Typography.Text strong ellipsis style={{ flex: 1, minWidth: 120 }}>{current?.name ?? ""}</Typography.Text>
-          {actions.length === 0 && (
+          {actions.length === 0 && onConfigure && (
             <Button size="small" onClick={onConfigure}>Add inbox actions…</Button>
           )}
           {actions.map((a, n) => (

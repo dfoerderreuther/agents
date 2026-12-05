@@ -18,10 +18,15 @@ interface Row {
   createdAt: string | Date;
 }
 
-const ROLES = [
-  { value: "user", label: "User" },
-  { value: "admin", label: "Admin" },
+type Role = "admin" | "user" | "collaborator";
+
+const ROLES: { value: Role; label: string; title: string }[] = [
+  { value: "admin", label: "Admin", title: "Everything, plus settings and users" },
+  { value: "user", label: "User", title: "Projects, nodes, files: everything but settings and users" },
+  { value: "collaborator", label: "Collaborator", title: "Only project inboxes: read and edit items, apply inbox actions" },
 ];
+
+const roleOf = (r: string | null | undefined): Role => (r === "admin" || r === "collaborator" ? r : "user");
 
 function errorOf(res: { error?: { message?: string } | null }): string | null {
   return res.error ? res.error.message ?? "Something went wrong" : null;
@@ -92,10 +97,11 @@ export default function UsersSection({ me }: Props) {
               <Select
                 size="small"
                 style={{ width: 110 }}
-                value={r.role === "admin" ? "admin" : "user"}
-                options={ROLES}
+                value={roleOf(r.role)}
+                options={ROLES.map(({ value, label, title }) => ({ value, label, title }))}
+                popupMatchSelectWidth={false}
                 disabled={r.id === me.id}
-                onChange={(role) => run(() => authClient.admin.setRole({ userId: r.id, role: role as "user" | "admin" }), "Role changed")}
+                onChange={(role) => run(() => authClient.admin.setRole({ userId: r.id, role: role as Role as "user" /* the client's type only knows admin/user; the server accepts any role */ }), "Role changed")}
               />
             ),
           },
@@ -145,11 +151,11 @@ export default function UsersSection({ me }: Props) {
 }
 
 function AddUserDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [form] = Form.useForm<{ username: string; name: string; password: string; role: "user" | "admin" }>();
+  const [form] = Form.useForm<{ username: string; name: string; password: string; role: Role }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(v: { username: string; name: string; password: string; role: "user" | "admin" }) {
+  async function submit(v: { username: string; name: string; password: string; role: Role }) {
     setBusy(true);
     setError(null);
     const username = v.username.trim().toLowerCase();
@@ -157,7 +163,7 @@ function AddUserDialog({ onClose, onDone }: { onClose: () => void; onDone: () =>
       email: `${username}@agents.local`,
       password: v.password,
       name: v.name?.trim() || username,
-      role: v.role,
+      role: v.role as "user", // see setRole above
       data: { username },
     });
     setBusy(false);

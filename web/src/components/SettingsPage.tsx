@@ -171,7 +171,11 @@ function ProfileSection({ user, onChanged }: { user: SessionUser; onChanged: () 
         styles={{ label: { width: 130, color: C.muted } }}
         items={[
           { key: "u", label: "Username", children: <code>{user.username ?? user.email}</code> },
-          { key: "r", label: "Role", children: user.role === "admin" ? <Tag color="gold">admin</Tag> : <Tag>user</Tag> },
+          {
+            key: "r",
+            label: "Role",
+            children: user.role === "admin" ? <Tag color="gold">admin</Tag> : user.role === "collaborator" ? <Tag color="blue">collaborator · inbox only</Tag> : <Tag>user</Tag>,
+          },
         ]}
       />
       <Button type="primary" loading={busy} disabled={name.trim() === user.name} onClick={save}>Save profile</Button>

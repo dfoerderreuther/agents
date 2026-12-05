@@ -9,11 +9,13 @@ import FolderPicker from "./FolderPicker";
 interface Props {
   project?: Project;
   fsRoot: string;
+  /** Render in place (project Settings tab) instead of a dialog. */
+  inline?: boolean;
   onClose: () => void;
   onSaved: (project: Project | null) => void;
 }
 
-export default function ProjectDialog({ project, fsRoot, onClose, onSaved }: Props) {
+export default function ProjectDialog({ project, fsRoot, inline = false, onClose, onSaved }: Props) {
   const [form, setForm] = useState<ProjectInput>({
     name: project?.name ?? "",
     color: project?.color ?? SWATCHES[Math.floor(Math.random() * SWATCHES.length)],
@@ -57,19 +59,7 @@ export default function ProjectDialog({ project, fsRoot, onClose, onSaved }: Pro
     }
   }
 
-  return (
-    <Modal
-      open
-      width={600}
-      onCancel={onClose}
-      destroyOnHidden
-      title={
-        <Flex align="center" gap={10}>
-          <span className="swatch" style={{ background: form.color, width: 14, height: 14, borderRadius: 4 }} />
-          {project ? "Project settings" : "New project"}
-        </Flex>
-      }
-      footer={
+  const footer = (
         <Flex align="center" gap={8}>
           {project && (
             <Popconfirm
@@ -83,15 +73,15 @@ export default function ProjectDialog({ project, fsRoot, onClose, onSaved }: Pro
             </Popconfirm>
           )}
           <div style={{ flex: 1 }} />
-          <Button onClick={onClose}>Cancel</Button>
+          {!inline && <Button onClick={onClose}>Cancel</Button>}
           <Button type="primary" loading={saving} onClick={submit}>{project ? "Save" : "Create project"}</Button>
         </Flex>
-      }
-    >
+  );
+  const body = (
       <Form layout="vertical" requiredMark={false} style={{ marginTop: 18 }}>
         <Flex gap={12} align="flex-end">
           <Form.Item label="Name" style={{ flex: 1 }}>
-            <Input autoFocus maxLength={80} placeholder="e.g. Website relaunch" value={form.name} onChange={(e) => set("name", e.target.value)} />
+            <Input autoFocus={!inline} maxLength={80} placeholder="e.g. Website relaunch" value={form.name} onChange={(e) => set("name", e.target.value)} />
           </Form.Item>
           <Form.Item label="Color">
             <ColorPicker value={form.color} disabledAlpha presets={[{ label: "Palette", colors: SWATCHES, defaultOpen: true }]}
@@ -152,6 +142,31 @@ export default function ProjectDialog({ project, fsRoot, onClose, onSaved }: Pro
         )}
         {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
       </Form>
+  );
+
+  if (inline) {
+    return (
+      <div className="project-settings">
+        <div className="project-settings-body">{body}</div>
+        <div className="node-config-foot">{footer}</div>
+      </div>
+    );
+  }
+  return (
+    <Modal
+      open
+      width={600}
+      onCancel={onClose}
+      destroyOnHidden
+      title={
+        <Flex align="center" gap={10}>
+          <span className="swatch" style={{ background: form.color, width: 14, height: 14, borderRadius: 4 }} />
+          {project ? "Project settings" : "New project"}
+        </Flex>
+      }
+      footer={footer}
+    >
+      {body}
     </Modal>
   );
 }

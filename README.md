@@ -14,7 +14,7 @@ projects and wired together with triggers.
 - **Inbox**: agents or scripts write documents into the project's inbox folder; you review them
   and move them on with configurable actions (*Approve*, *Reject*, …).
 - **Tabs per project**: *Inbox*, *Configuration* (board or list), *Files* (tree + editor) and
-  *History* (one line per run of every node).
+  *History* (one line per run of every node), *Settings* (name, color, description, inbox).
 - **Users**: a default admin account, user management, no public sign-up.
 - **Notifications** via ntfy when an agent needs input, an inbox item arrives, or the Claude login is gone.
 
@@ -45,6 +45,14 @@ password right away. There is no public sign-up: admins add accounts under the a
 **Users** (username, display name, temporary password, role). Admins can also change roles, set a
 temporary password, block and delete users. Users with a temporary password must change it at their
 next sign-in. Everyone can change their own password from the avatar menu.
+
+Roles:
+
+| Role | Can |
+| --- | --- |
+| **Admin** | everything, including settings and users |
+| **User** | projects, nodes, triggers, files, terminals; not settings or users |
+| **Collaborator** | only project inboxes: see items, read and edit them, apply inbox actions (e.g. approve). No nodes, terminals, files outside the inbox, history or project settings. The backend enforces this on every request. |
 
 The default admin is created whenever no admin exists. Accounts created before usernames existed
 sign in with their email address.
