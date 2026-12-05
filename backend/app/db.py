@@ -1,11 +1,12 @@
 import json
 import sqlite3
 import time
-import uuid
 from contextlib import contextmanager
 
 from .config import DB_PATH
 
+# Legacy tables: agents, triggers and groups lived here before the configuration moved
+# into <project>/.agentsproject (see store.py). They are only read for the migration.
 FIELDS = [
     "id", "name", "color", "home_dir", "command", "autostart", "collapsed",
     "cron_enabled", "cron_expr", "cron_prompt", "position", "created_at", "project_id",
@@ -87,6 +88,9 @@ def init() -> None:
             )"""
         )
         c.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS node_state (node_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (node_id, key))"
+        )
         # migrations for databases created by earlier versions
         cols = {r["name"] for r in c.execute("PRAGMA table_info(agents)")}
         if "project_id" not in cols:
@@ -125,212 +129,59 @@ def set_setting(key: str, value) -> None:
         )
 
 
-def _row(r: sqlite3.Row | None) -> dict | None:
-    if r is None:
-        return None
-    d = dict(r)
-    for f in BOOL_FIELDS:
-        d[f] = bool(d[f])
-    return d
-
-
-def list_agents() -> list[dict]:
+# --- project registry: which folders are projects (configuration is in the folders) ---------
+def list_project_registry() -> list[dict]:
     with conn() as c:
-        return [_row(r) for r in c.execute("SELECT * FROM agents ORDER BY position, created_at")]
+        return [dict(r) for r in c.execute("SELECT id, folder, position FROM projects ORDER BY position, created_at")]
 
 
-def get_agent(agent_id: str) -> dict | None:
-    with conn() as c:
-        return _row(c.execute("SELECT * FROM agents WHERE id = ?", (agent_id,)).fetchone())
-
-
-def create_agent(data: dict) -> dict:
-    with conn() as c:
-        pos = c.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM agents").fetchone()[0]
-    defaults = {"mode": "terminal", "permission_mode": "acceptEdits", "keep_conversation": True, "notify_input": "auto"}
-    row = {f: None for f in FIELDS} | defaults | {k: v for k, v in data.items() if v is not None or k not in defaults}
-    row.update(id=uuid.uuid4().hex[:12], position=pos, created_at=time.time())
-    with conn() as c:
-        c.execute(
-            f"INSERT INTO agents ({', '.join(FIELDS)}) VALUES ({', '.join('?' * len(FIELDS))})",
-            [int(bool(row[f])) if f in BOOL_FIELDS else row[f] for f in FIELDS],
-        )
-    return get_agent(row["id"])
-
-
-def update_agent(agent_id: str, data: dict) -> dict | None:
-    data = {k: v for k, v in data.items() if k in FIELDS and k not in {"id", "created_at"}}
-    if data:
-        sets = ", ".join(f"{k} = ?" for k in data)
-        vals = [int(bool(v)) if k in BOOL_FIELDS else v for k, v in data.items()]
-        with conn() as c:
-            c.execute(f"UPDATE agents SET {sets} WHERE id = ?", [*vals, agent_id])
-    return get_agent(agent_id)
-
-
-def delete_agent(agent_id: str) -> None:
-    with conn() as c:
-        c.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
-
-
-# --- projects ------------------------------------------------------------------
-def list_projects() -> list[dict]:
-    with conn() as c:
-        return [_project(r) for r in c.execute("SELECT * FROM projects ORDER BY position, created_at")]
-
-
-def get_project(project_id: str) -> dict | None:
-    with conn() as c:
-        return _project(c.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone())
-
-
-def _project(r: sqlite3.Row | None) -> dict | None:
-    if r is None:
-        return None
-    d = dict(r)
-    d["paused"] = bool(d.get("paused"))
-    return d
-
-
-def project_paused(agent: dict | None) -> bool:
-    """True when the agent belongs to a paused project."""
-    if not agent or not agent.get("project_id"):
-        return False
-    p = get_project(agent["project_id"])
-    return bool(p and p["paused"])
-
-
-def create_project(data: dict) -> dict:
+def register_project(project_id: str, folder: str) -> None:
     with conn() as c:
         pos = c.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM projects").fetchone()[0]
-        row = {f: None for f in PROJECT_FIELDS} | {"paused": 0} | data
-        row.update(id=uuid.uuid4().hex[:12], position=pos, created_at=time.time())
         c.execute(
-            f"INSERT INTO projects ({', '.join(PROJECT_FIELDS)}) VALUES ({', '.join('?' * len(PROJECT_FIELDS))})",
-            [row[f] for f in PROJECT_FIELDS],
+            "INSERT INTO projects (id, name, color, folder, position, created_at) VALUES (?, ?, '', ?, ?, ?)",
+            (project_id, folder.rstrip("/").rsplit("/", 1)[-1], folder, pos, time.time()),
         )
-    return get_project(row["id"])
 
 
-def update_project(project_id: str, data: dict) -> dict | None:
-    data = {k: v for k, v in data.items() if k in PROJECT_FIELDS and k not in {"id", "created_at"}}
-    if data:
-        with conn() as c:
-            c.execute(
-                f"UPDATE projects SET {', '.join(f'{k} = ?' for k in data)} WHERE id = ?",
-                [int(v) if k == "paused" else v for k, v in data.items()] + [project_id],
-            )
-    return get_project(project_id)
-
-
-def delete_project(project_id: str) -> None:
+def unregister_project(project_id: str) -> None:
     with conn() as c:
         c.execute("DELETE FROM projects WHERE id = ?", (project_id,))
 
 
-def project_agent_count(project_id: str) -> int:
+def set_project_position(project_id: str, position: int) -> None:
     with conn() as c:
-        return c.execute("SELECT COUNT(*) FROM agents WHERE project_id = ?", (project_id,)).fetchone()[0]
+        c.execute("UPDATE projects SET position = ? WHERE id = ?", (position, project_id))
 
 
-# --- triggers --------------------------------------------------------------------
-def _trigger(r: sqlite3.Row | None) -> dict | None:
-    if r is None:
-        return None
-    d = dict(r)
-    d["enabled"] = bool(d["enabled"])
-    return d
-
-
-def list_triggers(source_id: str | None = None) -> list[dict]:
+# --- runtime state per node (not configuration: stays out of the project folder) --------------
+def get_state(node_id: str, key: str):
     with conn() as c:
-        if source_id:
-            rows = c.execute("SELECT * FROM triggers WHERE source_id = ? ORDER BY created_at", (source_id,))
+        row = c.execute("SELECT value FROM node_state WHERE node_id = ? AND key = ?", (node_id, key)).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+def set_state(node_id: str, key: str, value) -> None:
+    with conn() as c:
+        if value is None:
+            c.execute("DELETE FROM node_state WHERE node_id = ? AND key = ?", (node_id, key))
         else:
-            rows = c.execute("SELECT * FROM triggers ORDER BY created_at")
-        return [_trigger(r) for r in rows]
+            c.execute(
+                "INSERT INTO node_state (node_id, key, value) VALUES (?, ?, ?) "
+                "ON CONFLICT(node_id, key) DO UPDATE SET value = excluded.value",
+                (node_id, key, json.dumps(value)),
+            )
 
 
-def get_trigger(trigger_id: str) -> dict | None:
+# --- legacy tables (before .agentsproject), read once for the migration ------------------------
+def legacy_project(project_id: str) -> dict | None:
     with conn() as c:
-        return _trigger(c.execute("SELECT * FROM triggers WHERE id = ?", (trigger_id,)).fetchone())
-
-
-def create_trigger(data: dict) -> dict:
-    row = {f: None for f in TRIGGER_FIELDS} | data
-    row.update(id=uuid.uuid4().hex[:12], created_at=time.time())
-    with conn() as c:
-        c.execute(
-            f"INSERT INTO triggers ({', '.join(TRIGGER_FIELDS)}) VALUES ({', '.join('?' * len(TRIGGER_FIELDS))})",
-            [int(bool(row[f])) if f == "enabled" else row[f] for f in TRIGGER_FIELDS],
-        )
-    return get_trigger(row["id"])
-
-
-def update_trigger(trigger_id: str, data: dict) -> dict | None:
-    data = {k: v for k, v in data.items() if k in {"pattern", "prompt", "enabled"}}
-    if data:
-        vals = [int(bool(v)) if k == "enabled" else v for k, v in data.items()]
-        with conn() as c:
-            c.execute(f"UPDATE triggers SET {', '.join(f'{k} = ?' for k in data)} WHERE id = ?", [*vals, trigger_id])
-    return get_trigger(trigger_id)
-
-
-def delete_trigger(trigger_id: str) -> None:
-    with conn() as c:
-        c.execute("DELETE FROM triggers WHERE id = ?", (trigger_id,))
-
-
-def delete_triggers_for_agent(agent_id: str) -> None:
-    with conn() as c:
-        c.execute("DELETE FROM triggers WHERE source_id = ? OR target_id = ?", (agent_id, agent_id))
-
-
-# --- groups ----------------------------------------------------------------------------
-def list_groups() -> list[dict]:
-    with conn() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM groups ORDER BY created_at")]
-
-
-def get_group(group_id: str) -> dict | None:
-    with conn() as c:
-        r = c.execute("SELECT * FROM groups WHERE id = ?", (group_id,)).fetchone()
-    return dict(r) if r else None
-
-
-def create_group(data: dict) -> dict:
-    row = {f: None for f in GROUP_FIELDS} | data
-    row["id"] = uuid.uuid4().hex[:12]
-    row["created_at"] = time.time()
-    with conn() as c:
-        c.execute(
-            f"INSERT INTO groups ({', '.join(GROUP_FIELDS)}) VALUES ({', '.join('?' * len(GROUP_FIELDS))})",
-            [row[f] for f in GROUP_FIELDS],
-        )
-    return get_group(row["id"])
-
-
-def update_group(group_id: str, data: dict) -> dict | None:
-    data = {k: v for k, v in data.items() if k in GROUP_FIELDS and k not in {"id", "created_at"}}
-    if data:
-        with conn() as c:
-            c.execute(f"UPDATE groups SET {', '.join(f'{k} = ?' for k in data)} WHERE id = ?", [*data.values(), group_id])
-    return get_group(group_id)
-
-
-def delete_group(group_id: str) -> None:
-    """Remove the frame; members stay where they are on the board (positions made absolute)."""
-    with conn() as c:
-        g = c.execute("SELECT x, y FROM groups WHERE id = ?", (group_id,)).fetchone()
-        if g is None:
-            return
-        c.execute(
-            "UPDATE agents SET board_x = board_x + ?, board_y = board_y + ?, group_id = NULL WHERE group_id = ?",
-            (g["x"], g["y"], group_id),
-        )
-        c.execute("DELETE FROM groups WHERE id = ?", (group_id,))
-
-
-def delete_groups_for_project(project_id: str) -> None:
-    for g in [g for g in list_groups() if g["project_id"] == project_id]:
-        delete_group(g["id"])
+        p = c.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not p or not p["color"]:
+            return None
+        agents = [dict(r) for r in c.execute("SELECT * FROM agents WHERE project_id = ?", (project_id,))]
+        ids = {a["id"] for a in agents}
+        triggers = [dict(r) for r in c.execute("SELECT * FROM triggers") if r["source_id"] in ids and r["target_id"] in ids]
+        group_ids = {a["group_id"] for a in agents if a["group_id"]}
+        groups = [dict(r) for r in c.execute("SELECT * FROM groups") if r["project_id"] == project_id or r["id"] in group_ids]
+    return {"project": dict(p), "agents": agents, "triggers": triggers, "groups": groups}

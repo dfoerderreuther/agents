@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import pyte
 from ptyprocess import PtyProcess
 
-from . import db, telemetry
+from . import store, telemetry
 from .config import SCROLLBACK_BYTES
 
 BUSY_WINDOW = 2.5  # seconds of recent output that count as "busy"
@@ -43,6 +43,8 @@ class Session:
     buffer: bytearray = field(default_factory=bytearray)
     subscribers: set[asyncio.Queue] = field(default_factory=set)
     hooks: bool = False  # Claude Code Stop hook reports turn ends for this session
+    stopping: bool = False  # terminate() was called: the end is "stopped", not an exit code
+    job: bool = False  # shell job: the session ends with its command, and that "finishes" the node
     last_submit_at: float = 0.0  # last UserPromptSubmit hook (claude sessions)
     # Rendered terminal screen (Claude redraws only changed cells, so the raw output
     # stream doesn't contain dialogs as readable text).
@@ -110,6 +112,11 @@ class Session:
         self.buffer += msg
         self._broadcast(msg)
         self._broadcast(None)  # sentinel: tell viewers the session ended
+        from . import history
+        history.end(self.agent_id, "stopped" if self.stopping else f"exit {self.exit_code}")
+        if self.job:
+            from . import triggers  # circular: triggers -> scheduler -> sessions
+            await triggers.on_turn_end(self.agent_id, self.exit_code)
 
     def _broadcast(self, item: bytes | None) -> None:
         for q in list(self.subscribers):
@@ -209,6 +216,7 @@ class Session:
     async def terminate(self) -> None:
         if not self.alive:
             return
+        self.stopping = True
         pgid = self.proc.pid  # ptyprocess runs the child in its own session/pgroup
         for sig, wait in ((signal.SIGHUP, 1.5), (signal.SIGTERM, 1.5), (signal.SIGKILL, 1.0)):
             try:
@@ -223,19 +231,19 @@ class Session:
 
 
 def trigger_source_dirs(agent: dict) -> list[str]:
-    """Folders of agents whose triggers prompt this one, outside its own folder."""
-    home = os.path.realpath(agent.get("home_dir") or "")
-    dirs: list[str] = []
-    for t in db.list_triggers():
-        if t["target_id"] != agent["id"] or not t["enabled"]:
-            continue
-        src = db.get_agent(t["source_id"])
-        if not src or not src.get("home_dir"):
-            continue
-        d = os.path.realpath(src["home_dir"])
-        if d not in dirs and not (d + os.sep).startswith(home + os.sep):
-            dirs.append(d)
-    return dirs
+    """Extra folders claude may read without asking: an agent working in a subfolder that
+    is the target of a trigger gets the project folder (trigger files can be anywhere in it)."""
+    if not agent.get("id") or (agent.get("workdir") or ".") == ".":
+        return []
+    if not any(agent["id"] in t["target_ids"] for t in store.list_triggers() if t["enabled"]):
+        return []
+    project = store.get_project(agent.get("project_id"))
+    return [os.path.realpath(project["folder"])] if project else []
+
+
+# Sessions start unattended (autostart, schedules, triggers): an interactive update
+# question from the shell's rc files (oh-my-zsh) would block them before the command runs.
+QUIET_RC = {"DISABLE_AUTO_UPDATE": "true", "DISABLE_UPDATE_PROMPT": "true"}
 
 
 def clean_env() -> dict[str, str]:
@@ -243,7 +251,7 @@ def clean_env() -> dict[str, str]:
     return {
         k: v for k, v in os.environ.items()
         if k not in _STRIP_ENV and not k.startswith(_STRIP_PREFIXES) and not k.lower().startswith("npm_")
-    }
+    } | QUIET_RC
 
 
 class SessionManager:
@@ -257,39 +265,50 @@ class SessionManager:
         s = self.sessions.get(agent_id)
         return bool(s and s.alive)
 
-    def start(self, agent: dict, cols: int = 120, rows: int = 32) -> Session:
+    def start(self, agent: dict, cols: int = 120, rows: int = 32, env: dict[str, str] | None = None) -> Session:
         existing = self.sessions.get(agent["id"])
         if existing and existing.alive:
             return existing
         shell = os.environ.get("SHELL") or "/bin/zsh"
+        job = agent.get("mode") == "shell" and agent.get("run") == "job" and bool((agent.get("command") or "").strip())
         if agent.get("mode") == "shell":
-            # Shell agent: a plain login shell, optionally running a startup command
-            # first (e.g. ./start.sh of a dev server); no claude wrapping or hooks.
+            # Shell node: a service runs its (optional) startup command, e.g. ./start.sh of
+            # a dev server, then leaves you a shell; a job runs its command and ends.
             raw_command = command = (agent.get("command") or "").strip()
         else:
             raw_command = (agent.get("command") or "claude").strip()
             command = telemetry.wrap_command(raw_command, trigger_source_dirs(agent), agent.get("model"))
-        # Run the command inside an interactive login shell (so PATH and rc files
-        # apply); when it exits (or without one), you get a normal shell prompt.
+        # Run the command inside an interactive login shell (so PATH and rc files apply).
         login_shell = f"exec {shlex.quote(shell)} -l -i"
-        script = f"{command}; {login_shell}" if command else login_shell
-        env = clean_env()
-        env.update(
+        if job:
+            script = command
+        else:
+            script = f"{command}; {login_shell}" if command else login_shell
+        session_env = clean_env()
+        session_env.update(
             TERM="xterm-256color",
             COLORTERM="truecolor",
             AGENT_ID=agent["id"],
             AGENT_NAME=agent["name"],
             **telemetry.session_env(),
         )
+        session_env.update(env or {})
+        env = session_env
         proc = PtyProcess.spawn(
             [shell, "-l", "-i", "-c", script],
             cwd=agent["home_dir"],
             env=env,
             dimensions=(rows, cols),
         )
-        session = Session(agent_id=agent["id"], proc=proc, hooks=command != raw_command)
+        session = Session(agent_id=agent["id"], proc=proc, hooks=command != raw_command, job=job)
         asyncio.get_running_loop().add_reader(proc.fd, session._on_readable)
         self.sessions[agent["id"]] = session
+        if job:
+            from . import triggers
+            triggers.on_turn_start(agent["id"])
+        elif agent["mode"] == "shell":  # a service: its session is the run
+            from . import history
+            history.begin(agent["id"], default="manual")
         return session
 
     async def stop(self, agent_id: str) -> None:

@@ -1,57 +1,99 @@
 import { useState } from "react";
-import { Alert, Button, Flex, Form, Input, Modal, Popconfirm, Segmented, Switch } from "antd";
-import { ArrowRightOutlined, DeleteOutlined, ThunderboltFilled } from "@ant-design/icons";
-import { api, type Agent, type Trigger } from "../lib/api";
-import { relTime } from "../lib/format";
+import { Alert, App, Button, Descriptions, Flex, Form, Input, Modal, Popconfirm, Segmented, Select, Switch, Tabs, Tag, Typography } from "antd";
+import { DeleteOutlined, HistoryOutlined, PlayCircleOutlined, SettingOutlined, ThunderboltFilled } from "@ant-design/icons";
+import { api, type Agent, type Trigger, type TriggerInput, type TriggerWhen } from "../lib/api";
+import { clockTime, relTime } from "../lib/format";
 import { MONO } from "../theme";
+import { WHEN_ICON, triggerSummary } from "./Board";
+import ProjectHistory from "./ProjectHistory";
 
-const FILE_PROMPT = "{source} finished a new file: {file}\nPlease pick it up and continue with it.";
-const TURN_PROMPT = "{source} just finished a change in {folder}.\nChanged files:\n{files}\n\nPlease continue with your part.";
+export const CRON_PRESETS = [
+  { label: "Every 10 min", expr: "*/10 * * * *" },
+  { label: "Hourly", expr: "0 * * * *" },
+  { label: "Weekdays 9:00", expr: "0 9 * * 1-5" },
+  { label: "Daily 18:00", expr: "0 18 * * *" },
+  { label: "Midnight", expr: "0 0 * * *" },
+  { label: "Mondays 8:00", expr: "0 8 * * 1" },
+];
 
-type Mode = "file" | "turn";
+const WHEN: { value: TriggerWhen; label: string; hint: string }[] = [
+  { value: "after", label: "After a node", hint: "When the source node finishes: a Claude turn ends, a headless run ends, a shell job exits." },
+  { value: "schedule", label: "Schedule", hint: "On a cron schedule." },
+  { value: "watch", label: "Watch files", hint: "When files matching the pattern change (by anyone)." },
+  { value: "inbox", label: "Inbox", hint: "When a new item arrives in the project's inbox." },
+];
+
+const PLACEHOLDERS: Record<TriggerWhen, React.ReactNode> = {
+  after: <>With a pattern (one prompt per file): <code>{"{file}"}</code>, <code>{"{filename}"}</code>. Without: <code>{"{files}"}</code> (changed files). Also <code>{"{source}"}</code>, <code>{"{exit_code}"}</code> (shell jobs), <code>{"{folder}"}</code>, <code>{"{project}"}</code>.</>,
+  schedule: <><code>{"{trigger}"}</code>, <code>{"{project}"}</code>, <code>{"{folder}"}</code>.</>,
+  watch: <><code>{"{file}"}</code> absolute path, <code>{"{filename}"}</code>, <code>{"{folder}"}</code>, <code>{"{project}"}</code>.</>,
+  inbox: <><code>{"{file}"}</code> the new item, <code>{"{filename}"}</code>, <code>{"{folder}"}</code>, <code>{"{project}"}</code>.</>,
+};
 
 interface Props {
   trigger?: Trigger;
-  source: Agent;
-  target: Agent;
+  projectId: string;
+  /** Agents and shells of the project. */
+  nodes: Agent[];
+  initial?: Partial<TriggerInput>;
   onClose: () => void;
   onSaved: () => void;
 }
 
-function AgentChip({ agent }: { agent: Agent }) {
+function NodeLabel({ node }: { node: Agent }) {
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "4px 10px", borderRadius: 8, background: "#161a22", border: "1px solid #252b37" }}>
-      <span className="agent-bar" style={{ background: agent.color, height: 16, width: 4 }} />
-      <span style={{ fontWeight: 600 }}>{agent.name}</span>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+      <span className="swatch" style={{ background: node.color, width: 8, height: 8 }} />
+      {node.name}
+      <Typography.Text type="secondary" style={{ fontSize: 11 }}>{node.kind === "shell" ? (node.run === "job" ? "job" : "shell") : node.mode === "headless" ? "headless" : "agent"}</Typography.Text>
     </span>
   );
 }
 
-export default function TriggerDialog({ trigger, source, target, onClose, onSaved }: Props) {
-  const [mode, setMode] = useState<Mode>(trigger && !trigger.pattern ? "turn" : "file");
-  const [pattern, setPattern] = useState(trigger?.pattern || "*.md");
-  const [prompt, setPrompt] = useState(trigger?.prompt ?? FILE_PROMPT);
-
-  function switchMode(next: Mode) {
-    setMode(next);
-    // Swap the default prompt along, unless it was edited.
-    if (prompt === FILE_PROMPT || prompt === TURN_PROMPT) setPrompt(next === "file" ? FILE_PROMPT : TURN_PROMPT);
-  }
-  const [enabled, setEnabled] = useState(trigger?.enabled ?? true);
+export default function TriggerDialog({ trigger, projectId, nodes, initial, onClose, onSaved }: Props) {
+  const { message } = App.useApp();
+  const [form, setForm] = useState<TriggerInput>({
+    project_id: projectId,
+    name: trigger?.name ?? initial?.name ?? "",
+    when: trigger?.when ?? initial?.when ?? "after",
+    source_id: trigger?.source_id ?? initial?.source_id ?? null,
+    target_ids: trigger?.target_ids ?? initial?.target_ids ?? [],
+    pattern: trigger?.pattern ?? initial?.pattern ?? "",
+    cron: trigger?.cron || initial?.cron || "0 9 * * 1-5",
+    prompt: trigger?.prompt ?? initial?.prompt ?? "",
+    enabled: trigger?.enabled ?? true,
+    board_x: initial?.board_x,
+    board_y: initial?.board_y,
+  });
   const [saving, setSaving] = useState(false);
+  const [tab, setTab] = useState<"main" | "history" | "config">("main");
   const [error, setError] = useState<string | null>(null);
+  const set = <K extends keyof TriggerInput>(k: K, v: TriggerInput[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const options = nodes.map((n) => ({ value: n.id, label: <NodeLabel node={n} />, search: n.name }));
+  const source = nodes.find((n) => n.id === form.source_id);
+  const targets = nodes.filter((n) => form.target_ids.includes(n.id));
+  const shellTargetsOnly = targets.length > 0 && targets.every((n) => n.kind === "shell");
 
   async function submit() {
-    setSaving(true);
     setError(null);
-    if (mode === "file" && !pattern.trim()) {
-      setSaving(false);
-      return setError("Enter a file pattern, or trigger on every finished turn");
-    }
-    const data = { pattern: mode === "file" ? pattern.trim() : "", prompt, enabled };
+    if (form.when === "after" && !form.source_id) return setError("Pick the node whose finishing fires the trigger");
+    if (form.when === "watch" && !form.pattern.trim()) return setError("Enter the files to watch, e.g. docs/*.md");
+    if (!form.target_ids.length) return setError("Pick at least one target node");
+    setSaving(true);
+    const payload = {
+      ...form,
+      name: form.name.trim(),
+      pattern: form.pattern.trim(),
+      cron: form.when === "schedule" ? form.cron.trim() : "",
+      source_id: form.when === "after" ? form.source_id : null,
+    };
     try {
-      if (trigger) await api.updateTrigger(trigger.id, data);
-      else await api.createTrigger({ ...data, source_id: source.id, target_id: target.id });
+      if (trigger) {
+        const { project_id: _p, board_x: _x, board_y: _y, name, ...rest } = payload;
+        await api.updateTrigger(trigger.id, name ? { ...rest, name } : rest); // empty name: keep
+      } else {
+        await api.createTrigger(payload); // empty name: the server derives one
+      }
       onSaved();
     } catch (e) {
       setError((e as Error).message);
@@ -66,79 +108,199 @@ export default function TriggerDialog({ trigger, source, target, onClose, onSave
     onSaved();
   }
 
-  return (
-    <Modal
-      open
-      width={600}
-      onCancel={onClose}
-      destroyOnHidden
-      title={<Flex align="center" gap={8}><ThunderboltFilled style={{ color: source.color }} /> {trigger ? "Edit trigger" : "New trigger"}</Flex>}
-      footer={
+  async function runNow() {
+    if (!trigger) return;
+    try {
+      await api.fireTrigger(trigger.id);
+      message.success("Trigger fired");
+      onSaved();
+    } catch (e) {
+      message.error((e as Error).message);
+    }
+  }
+
+  const footer = (
         <Flex align="center" gap={8}>
-          {trigger && (
-            <Popconfirm title="Remove this trigger?" okText="Remove" okButtonProps={{ danger: true }} onConfirm={remove}>
-              <Button type="text" danger icon={<DeleteOutlined />}>Remove</Button>
+          {trigger && tab === "config" && (
+            <Popconfirm title="Delete this trigger?" description="Its folder in .agentsproject is removed." okText="Delete" okButtonProps={{ danger: true }} onConfirm={remove}>
+              <Button type="text" danger icon={<DeleteOutlined />}>Delete</Button>
             </Popconfirm>
           )}
+          {trigger && (
+            <Button type="text" icon={<PlayCircleOutlined />} onClick={runNow} disabled={!trigger.enabled}>Run now</Button>
+          )}
           <div style={{ flex: 1 }} />
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="primary" loading={saving} onClick={submit}>{trigger ? "Save" : "Create trigger"}</Button>
+          <Button onClick={onClose}>{trigger && tab !== "config" ? "Close" : "Cancel"}</Button>
+          {(!trigger || tab === "config") && (
+            <Button type="primary" loading={saving} onClick={submit}>{trigger ? "Save" : "Create trigger"}</Button>
+          )}
         </Flex>
-      }
-    >
-      <Flex align="center" gap={12} wrap style={{ margin: "18px 0 22px" }}>
-        <AgentChip agent={source} />
-        <ArrowRightOutlined style={{ color: "#5d6576" }} />
-        <AgentChip agent={target} />
-      </Flex>
-
-      <Form layout="vertical" requiredMark={false}>
-        <Form.Item label={`When ${source.name} finishes a turn…`} style={{ marginBottom: mode === "file" ? 12 : 24 }}>
-          <Segmented
-            value={mode}
-            onChange={(v) => switchMode(v as Mode)}
-            options={[
-              { value: "file", label: "…and files matching a pattern changed" },
-              { value: "turn", label: "…always" },
-            ]}
-          />
+  );
+  const formBody = (
+      <Form layout="vertical" requiredMark={false} style={{ marginTop: trigger ? 4 : 18 }}>
+        <Form.Item label="When" extra={WHEN.find((w) => w.value === form.when)!.hint} style={{ marginBottom: 16 }}>
+          <Segmented<TriggerWhen> value={form.when} onChange={(v) => set("when", v)} options={WHEN.map(({ value, label }) => ({ value, label }))} />
         </Form.Item>
 
-        {mode === "file" && (
-          <Form.Item
-            label="File pattern"
-            extra={<>Glob, relative to {source.name}'s folder. <code>*</code> also matches subfolders, e.g. <code>*.md</code>, <code>reports/*.md</code>. One prompt per file.</>}
-          >
-            <Input style={{ fontFamily: MONO }} value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="*.md" />
+        {form.when === "after" && (
+          <Flex gap={12}>
+            <Form.Item label="Source node" style={{ flex: 1 }}>
+              <Select value={form.source_id ?? undefined} placeholder="Node that finishes" options={options.filter((o) => !form.target_ids.includes(o.value))}
+                onChange={(v) => set("source_id", v)} showSearch={{ optionFilterProp: "search" }} />
+            </Form.Item>
+            <Form.Item label="Only when files changed (optional)" style={{ flex: 1 }}
+              extra={<>Glob relative to {source ? `${source.name}'s` : "the source's"} folder, e.g. <code>*.md</code>. Empty: on every finish.</>}>
+              <Input style={{ fontFamily: MONO }} value={form.pattern} onChange={(e) => set("pattern", e.target.value)} placeholder="*.md" />
+            </Form.Item>
+          </Flex>
+        )}
+
+        {form.when === "schedule" && (
+          <Form.Item label="Cron expression" extra={<>minute hour day-of-month month weekday, server-local time{trigger?.next_run ? <> · next {clockTime(trigger.next_run)} ({relTime(trigger.next_run)})</> : null}</>}>
+            <Input style={{ fontFamily: MONO }} value={form.cron} onChange={(e) => set("cron", e.target.value)} placeholder="0 9 * * 1-5" />
+            <Flex wrap gap={6} style={{ marginTop: 8 }}>
+              {CRON_PRESETS.map((p) => (
+                <Tag.CheckableTag key={p.expr} checked={form.cron === p.expr} onChange={() => set("cron", p.expr)}>{p.label}</Tag.CheckableTag>
+              ))}
+            </Flex>
           </Form.Item>
         )}
 
-        <Form.Item
-          label={`…send this prompt to ${target.name}`}
-          extra={mode === "file"
-            ? <>Placeholders: <code>{"{file}"}</code> absolute path of the original file, <code>{"{filename}"}</code>, <code>{"{folder}"}</code> {source.name}'s folder, <code>{"{source}"}</code>.</>
-            : <>Placeholders: <code>{"{files}"}</code> files changed during the turn (or "(none)"), <code>{"{folder}"}</code> {source.name}'s folder, <code>{"{source}"}</code>.</>}
-        >
-          <Input.TextArea autoSize={{ minRows: 3, maxRows: 10 }} style={{ fontFamily: MONO, fontSize: 13 }} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        {form.when === "watch" && (
+          <Form.Item label="Files to watch" extra={<>Glob relative to the project folder, e.g. <code>docs/*.md</code> or <code>*.csv</code> (<code>*</code> also matches subfolders). One prompt per changed file.</>}>
+            <Input style={{ fontFamily: MONO }} value={form.pattern} onChange={(e) => set("pattern", e.target.value)} placeholder="docs/*.md" />
+          </Form.Item>
+        )}
+
+        {form.when === "inbox" && (
+          <Form.Item label="Only items matching (optional)" extra="Glob on the item path. Empty: every new item. One prompt per item.">
+            <Input style={{ fontFamily: MONO }} value={form.pattern} onChange={(e) => set("pattern", e.target.value)} placeholder="*.md" />
+          </Form.Item>
+        )}
+
+        <Form.Item label="Targets" extra="Agents get the prompt; shell jobs run (with the values as AGENTS_* environment variables); shell services are started if they aren't running.">
+          <Select mode="multiple" value={form.target_ids} placeholder="Nodes to run" options={options.filter((o) => o.value !== form.source_id)}
+            onChange={(v) => set("target_ids", v)} showSearch={{ optionFilterProp: "search" }} />
         </Form.Item>
 
-        <Flex vertical gap={12}>
-          <Flex align="center" gap={12}>
-            <Switch size="small" checked={enabled} onChange={setEnabled} />
-            <span>Enabled</span>
-          </Flex>
+        {!shellTargetsOnly && (
+          <Form.Item label="Prompt override (optional)" extra={<>Usually empty: each target runs its own prompt.md. Only set this to send the targets something else instead. Placeholders: {PLACEHOLDERS[form.when]}</>}>
+            <Input.TextArea autoSize={{ minRows: 3, maxRows: 12 }} style={{ fontFamily: MONO, fontSize: 13 }} value={form.prompt}
+              onChange={(e) => set("prompt", e.target.value)} placeholder={targets.length === 1 ? `Empty: ${targets[0].name} runs its own prompt.md` : "Empty: each target runs its own prompt.md"} />
+          </Form.Item>
+        )}
+
+        <Flex gap={12} align="flex-end">
+          <Form.Item label="Name" style={{ flex: 1, marginBottom: 0 }} extra={trigger ? <>Folder <code>.agentsproject/{trigger.slug}</code></> : "Empty: named after source and target."}>
+            <Input maxLength={60} value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. test after build" />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 22 }}>
+            <Flex align="center" gap={8}>
+              <Switch size="small" checked={form.enabled} onChange={(v) => set("enabled", v)} /> Enabled
+            </Flex>
+          </Form.Item>
         </Flex>
 
+        {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
+      </Form>
+  );
+
+  if (!trigger) {
+    return (
+      <Modal open width={640} onCancel={onClose} destroyOnHidden
+        title={<Flex align="center" gap={8}><ThunderboltFilled style={{ color: "#ffb84d" }} /> New trigger</Flex>}
+        footer={footer}
+      >
+        {formBody}
+      </Modal>
+    );
+  }
+
+  const Icon = WHEN_ICON[trigger.when];
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const savedSource = trigger.source_id ? nodeById.get(trigger.source_id) : undefined;
+  const savedTargets = trigger.target_ids.map((id) => nodeById.get(id)).filter((n): n is Agent => !!n);
+  const main = (
+    <div className="trigger-main">
+      <Descriptions
+        column={1}
+        size="small"
+        styles={{ label: { width: 130, color: "#8a93a6" } }}
+        items={[
+          {
+            key: "when",
+            label: "When",
+            children: (
+              <Flex align="center" gap={8}>
+                <Icon style={{ color: trigger.color || "#ffb84d" }} />
+                {WHEN.find((w) => w.value === trigger.when)!.label}
+                <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>{triggerSummary(trigger)}</Typography.Text>
+                {!trigger.enabled && <Tag>disabled</Tag>}
+              </Flex>
+            ),
+          },
+          ...(trigger.when === "after"
+            ? [{ key: "source", label: "Source", children: savedSource ? <NodeLabel node={savedSource} /> : <Typography.Text type="warning">none</Typography.Text> }]
+            : []),
+          ...(trigger.when === "schedule"
+            ? [{ key: "next", label: "Next run", children: trigger.next_run ? <>{clockTime(trigger.next_run)} <Typography.Text type="secondary">({relTime(trigger.next_run)})</Typography.Text></> : "–" }]
+            : []),
+          {
+            key: "targets",
+            label: "Targets",
+            children: savedTargets.length ? <Flex wrap gap={12}>{savedTargets.map((n) => <NodeLabel key={n.id} node={n} />)}</Flex> : <Typography.Text type="warning">none</Typography.Text>,
+          },
+          {
+            key: "runs",
+            label: "Runs",
+            children: trigger.prompt.trim() ? (
+              <>
+                <Typography.Text type="warning" style={{ fontSize: 12 }}>Prompt override: the targets get this instead of their own prompt.md</Typography.Text>
+                <pre className="trigger-prompt" style={{ marginTop: 6 }}>{trigger.prompt}</pre>
+              </>
+            ) : (
+              <Typography.Text type="secondary">Each target with its own prompt.md</Typography.Text>
+            ),
+          },
+          { key: "folder", label: "Folder", children: <code>.agentsproject/{trigger.slug}</code> },
+        ]}
+      />
         {trigger?.last_fired && (
           <Alert
-            style={{ marginTop: 18 }}
-            type={trigger.last_fired.result === "sent" || trigger.last_fired.result === "queued" ? "info" : "warning"}
+            style={{ marginTop: 16 }}
+            type={/^(sent|queued|started)/.test(trigger.last_fired.result) ? "info" : "warning"}
             showIcon
             title={<span>Last fired {relTime(trigger.last_fired.at)}{trigger.last_fired.file && <> for <code>{trigger.last_fired.file}</code></>}: {trigger.last_fired.result}</span>}
           />
         )}
-        {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
-      </Form>
+    </div>
+  );
+
+  return (
+    <Modal open width={760} onCancel={onClose} destroyOnHidden
+      title={<Flex align="center" gap={8}><ThunderboltFilled style={{ color: "#ffb84d" }} /> Trigger {trigger.name}</Flex>}
+      footer={footer}
+      styles={{ body: { padding: 0 } }}
+    >
+      <Tabs
+        className="node-tabs trigger-tabs"
+        size="small"
+        activeKey={tab}
+        onChange={(k) => setTab(k as typeof tab)}
+        items={[
+          { key: "main", label: <span><ThunderboltFilled /> Main</span> },
+          { key: "history", label: <span><HistoryOutlined /> History</span> },
+          { key: "config", label: <span><SettingOutlined /> Configuration</span> },
+        ]}
+      />
+      {/* one fixed-height body for every tab, so switching never resizes the dialog */}
+      <div className="trigger-body">
+        {tab === "main" ? main : tab === "history" ? (
+          <ProjectHistory projectId={projectId} agents={nodes} triggers={[trigger]} nodeId={trigger.id} />
+        ) : (
+          <div className="trigger-config">{formBody}</div>
+        )}
+      </div>
     </Modal>
   );
 }

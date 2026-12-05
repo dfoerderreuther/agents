@@ -19,7 +19,10 @@ import ErrorBoundary from "./ErrorBoundary";
 
 interface Props {
   project: Project;
-  onClose: () => void;
+  /** Dialog mode; without it the browser renders inline (project Files tab). */
+  onClose?: () => void;
+  /** Open this file first (relative to the project folder). */
+  initialPath?: string | null;
 }
 
 /** Tree node. Folders load their children when first opened. */
@@ -59,11 +62,11 @@ function find(nodes: FNode[], id: string): FNode | undefined {
 }
 
 /** Project file browser: tree on the left, viewer/editor on the right. */
-export default function FileBrowser({ project, onClose }: Props) {
+export default function FileBrowser({ project, onClose, initialPath }: Props) {
   const { message, modal } = App.useApp();
   const [data, setData] = useState<FNode[]>([]);
   const [selected, setSelected] = useState<FNode | null>(null);
-  const [open, setOpen] = useState<string | null>(null); // file shown in the viewer
+  const [open, setOpen] = useState<string | null>(initialPath ?? null); // file shown in the viewer
   const [showHidden, setShowHidden] = useState(false);
   const [creating, setCreating] = useState<{ dir: boolean; parent: string } | null>(null);
   const [newName, setNewName] = useState("");
@@ -204,23 +207,9 @@ export default function FileBrowser({ project, onClose }: Props) {
 
   const shown = visible(data);
 
-  return (
-    <Modal
-      open
-      onCancel={() => guard(onClose)}
-      footer={null}
-      width="96vw"
-      centered
-      destroyOnHidden
-      title={
-        <Flex align="center" gap={10}>
-          <span className="swatch" style={{ background: project.color }} />
-          Files · {project.name}
-        </Flex>
-      }
-      styles={{ body: { padding: 0 } }}
-    >
-      <div className="fb">
+  const content = (
+    <>
+      <div className={onClose ? "fb" : "fb fb-inline"}>
         <div className="fb-side">
           <Flex align="center" gap={2} className="fb-toolbar">
             <Tooltip title={`New file in ${targetDir || "project folder"}`}>
@@ -303,6 +292,27 @@ export default function FileBrowser({ project, onClose }: Props) {
         <Input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} onPressEnter={create}
           placeholder={creating?.dir ? "folder-name" : "notes.md"} style={{ fontFamily: "var(--mono, monospace)", marginTop: 6 }} />
       </Modal>
+    </>
+  );
+
+  if (!onClose) return content;
+  return (
+    <Modal
+      open
+      onCancel={() => guard(onClose)}
+      footer={null}
+      width="96vw"
+      centered
+      destroyOnHidden
+      title={
+        <Flex align="center" gap={10}>
+          <span className="swatch" style={{ background: project.color }} />
+          Files · {project.name}
+        </Flex>
+      }
+      styles={{ body: { padding: 0 } }}
+    >
+      {content}
     </Modal>
   );
 }

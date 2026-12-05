@@ -1,9 +1,9 @@
-"""Cron-triggered prompts.
+"""Running nodes: the prompt queue, and cron schedules of schedule triggers.
 
-When a schedule fires, the prompt is typed into the agent's live Claude
-session, so you can watch (and continue) the conversation in its terminal.
-If the agent isn't running it is started first. Headless agents run the
-prompt with `claude -p` instead (see headless.py).
+run_prompt delivers a prompt to an agent: typed into its live Claude session (started
+first if needed), or run with `claude -p` for headless agents (see headless.py). For a
+shell node it starts the node: a job runs its command once (and "finishes", which fires
+`after` triggers); a service is started if it isn't running.
 """
 
 import asyncio
@@ -13,83 +13,107 @@ import time
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from . import db
+from . import history, store
 from .sessions import manager
 
 log = logging.getLogger("agents.scheduler")
 scheduler = AsyncIOScheduler()
 last_runs: dict[str, dict] = {}
 _locks: dict[str, asyncio.Lock] = {}
+_job_cron: dict[str, str] = {}  # trigger id -> cron expression of its scheduled job
+JOB_WAIT = 3600  # a job that is still running delays the next run up to this long
 
 
 def validate_cron(expr: str) -> CronTrigger:
     return CronTrigger.from_crontab(expr.strip())
 
 
-def sync_job(agent: dict) -> None:
-    job_id = agent["id"]
-    if scheduler.get_job(job_id):
-        scheduler.remove_job(job_id)
-    if agent.get("cron_enabled") and agent.get("cron_expr") and agent.get("cron_prompt") and not db.project_paused(agent):
-        scheduler.add_job(
-            run_prompt,
-            validate_cron(agent["cron_expr"]),
-            id=job_id,
-            args=[job_id, None, "cron"],
-            coalesce=True,
-            max_instances=1,
-            misfire_grace_time=300,
-        )
+def sync_schedules(_project_id: str | None = None) -> None:
+    """Schedule jobs mirror the enabled schedule triggers of active projects."""
+    from . import triggers  # circular: triggers -> scheduler
+
+    wanted = {}
+    for t in store.list_triggers():
+        if t["when"] == "schedule" and t["enabled"] and t["cron"] and t["target_ids"] and not store.project_paused(t):
+            wanted[t["id"]] = t
+    for job in scheduler.get_jobs():
+        t = wanted.get(job.id)
+        if not t or _job_cron.get(job.id) != t["cron"]:
+            scheduler.remove_job(job.id)
+            _job_cron.pop(job.id, None)
+    for tid, t in wanted.items():
+        if scheduler.get_job(tid):
+            continue
+        try:
+            cron = validate_cron(t["cron"])
+        except ValueError as e:
+            triggers.last_fired[tid] = {"at": time.time(), "file": None, "result": f"invalid cron: {e}"}
+            log.warning("trigger %s: invalid cron %r: %s", t["name"], t["cron"], e)
+            continue
+        scheduler.add_job(fire_schedule, cron, id=tid, args=[tid], coalesce=True, max_instances=1, misfire_grace_time=300)
+        _job_cron[tid] = t["cron"]
 
 
-def remove_job(agent_id: str) -> None:
-    if scheduler.get_job(agent_id):
-        scheduler.remove_job(agent_id)
+async def fire_schedule(trigger_id: str) -> None:
+    from . import triggers
+
+    t = store.get_trigger(trigger_id)
+    if t:
+        triggers.fire(t, {"source": "schedule"})
 
 
-def next_run(agent_id: str) -> float | None:
-    job = scheduler.get_job(agent_id)
+def next_run(trigger_id: str) -> float | None:
+    job = scheduler.get_job(trigger_id)
     return job.next_run_time.timestamp() if job and job.next_run_time else None
 
 
-def _record(agent_id: str, source: str, result: str) -> dict:
+NO_RUN = ("skipped", "failed", "already running")
+
+
+def _record(node_id: str, source: str, result: str, ran: bool = False) -> dict:
+    """Last result per node; attempts that started nothing also go to the node's history."""
+    if not ran and result.startswith(NO_RUN):
+        history.attempt(node_id, source, result)
     entry = {"at": time.time(), "source": source, "result": result}
-    last_runs[agent_id] = entry
-    log.info("prompt for %s (%s): %s", agent_id, source, result)
+    last_runs[node_id] = entry
+    log.info("run of %s (%s): %s", node_id, source, result)
     return entry
 
 
-async def run_prompt(agent_id: str, text: str | None = None, source: str = "manual") -> dict:
-    # Prompts for the same agent are queued and delivered one after another.
-    lock = _locks.setdefault(agent_id, asyncio.Lock())
+async def run_prompt(node_id: str, text: str | None = None, source: str = "manual", env: dict[str, str] | None = None) -> dict:
+    # Runs of the same node are queued and delivered one after another.
+    lock = _locks.setdefault(node_id, asyncio.Lock())
     async with lock:
-        agent = db.get_agent(agent_id)
-        if not agent:
-            return _record(agent_id, source, "skipped: agent deleted")
-        if source != "manual" and db.project_paused(agent):
-            return _record(agent_id, source, "skipped: project paused")
-        prompt = (text or agent.get("cron_prompt") or "").strip()
+        node = store.get_agent(node_id)
+        if not node:
+            return _record(node_id, source, "skipped: node deleted")
+        if source not in ("manual", "typed") and store.project_paused(node):
+            return _record(node_id, source, "skipped: project paused")
+        history.expect(node_id, source)
+        if node["mode"] == "shell":
+            return _record(node_id, source, await _run_shell(node, env))
+        prompt = (text or node.get("prompt") or "").strip()
         if not prompt:
-            return _record(agent_id, source, "skipped: empty prompt")
+            return _record(node_id, source, "skipped: empty prompt (the node has no prompt.md)")
 
-        if agent.get("mode") == "headless":
+        if node["mode"] == "headless":
             from .headless import headless
-            _record(agent_id, source, "running")
-            return _record(agent_id, source, await headless.get(agent_id).run(agent, prompt, source))
+            _record(node_id, source, "running")
+            return _record(node_id, source, await headless.get(node_id).run(node, prompt, source), ran=True)
 
-        session = manager.get(agent_id)
+        session = manager.get(node_id)
         if not session or not session.alive:
-            session = manager.start(agent)
+            session = manager.start(node)
             await asyncio.sleep(2.0)
             ready = await (session.wait_ready(timeout=60) if session.hooks else session.wait_quiet(quiet=3.0, timeout=45))
             if not ready:
-                return _record(agent_id, source, "failed: session did not become ready")
+                return _record(node_id, source, "failed: session did not become ready")
         elif session.status() == "busy":
             if not await session.wait_quiet(quiet=5.0, timeout=600):
-                return _record(agent_id, source, "skipped: agent stayed busy for 10 min")
+                return _record(node_id, source, "skipped: agent stayed busy for 10 min")
 
         if session.awaiting_trust():
-            return _record(agent_id, source, "skipped: Claude is asking to trust this folder; open the terminal and confirm once")
+            return _record(node_id, source, "skipped: Claude is asking to trust this folder; open the terminal and confirm once")
         sent_at = time.time()
         await session.send_prompt(prompt)
         if session.hooks:
@@ -97,10 +121,29 @@ async def run_prompt(agent_id: str, text: str | None = None, source: str = "manu
             for attempt in range(2):
                 for _ in range(16):
                     if session.last_submit_at >= sent_at:
-                        return _record(agent_id, source, "sent")
+                        return _record(node_id, source, "sent")
                     await asyncio.sleep(0.5)
                 if attempt == 0 and session.alive:
-                    log.info("prompt for %s not submitted yet, pressing Enter again", agent_id)
+                    log.info("prompt for %s not submitted yet, pressing Enter again", node_id)
                     session.write(b"\r")
-            return _record(agent_id, source, "failed: claude did not accept the prompt (check the terminal)")
-        return _record(agent_id, source, "sent")
+            return _record(node_id, source, "failed: claude did not accept the prompt (check the terminal)")
+        return _record(node_id, source, "sent")
+
+
+async def _run_shell(node: dict, env: dict[str, str] | None) -> str:
+    session = manager.get(node["id"])
+    if node.get("run") == "job":
+        if not (node.get("command") or "").strip():
+            return "skipped: the job has no command"
+        if session and session.alive:
+            deadline = time.time() + JOB_WAIT
+            while session.alive and time.time() < deadline:
+                await asyncio.sleep(1.0)
+            if session.alive:
+                return "skipped: the previous run is still running"
+        manager.start(node, env=env)
+        return "started"
+    if session and session.alive:
+        return "already running"
+    manager.start(node, env=env)
+    return "started"

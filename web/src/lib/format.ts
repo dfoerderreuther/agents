@@ -44,6 +44,16 @@ export function slugify(s: string): string {
   return s.toLowerCase().trim().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 }
 
+const TRANSLIT: Record<string, string> = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss" };
+
+/** Folder name of a node in .agentsproject, same rule as the backend: "My Ägent" -> "my-aegent". */
+export function nodeSlug(name: string): string {
+  const s = [...name].map((c) => TRANSLIT[c] ?? c).join("")
+    .normalize("NFKD").replace(/[^\x00-\x7f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return s.slice(0, 60).replace(/-+$/, "") || "node";
+}
+
 /** Path relative to base: "" for base itself, null when outside. */
 export function relativeTo(path: string, base: string): string | null {
   if (path === base) return "";

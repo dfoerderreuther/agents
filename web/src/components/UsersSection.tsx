@@ -5,7 +5,6 @@ import { authClient, type SessionUser } from "../lib/auth";
 
 interface Props {
   me: SessionUser;
-  onClose: () => void;
 }
 
 interface Row {
@@ -29,7 +28,7 @@ function errorOf(res: { error?: { message?: string } | null }): string | null {
 }
 
 /** Admin-only: list, add, reset, block and remove accounts. There is no public sign-up. */
-export default function UsersDialog({ me, onClose }: Props) {
+export default function UsersSection({ me }: Props) {
   const { message } = App.useApp();
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -60,9 +59,9 @@ export default function UsersDialog({ me, onClose }: Props) {
   const admins = rows.filter((r) => r.role === "admin" && !r.banned).length;
 
   return (
-    <Modal open title="Users" width={820} onCancel={onClose} footer={null} destroyOnHidden>
-      <Flex justify="space-between" align="center" style={{ margin: "8px 0 14px" }}>
-        <Typography.Text type="secondary">Only admins can add accounts. There is no public sign-up.</Typography.Text>
+    <>
+      <Flex justify="space-between" align="center" style={{ marginBottom: 14 }}>
+        <Typography.Text type="secondary">{rows.length} account{rows.length === 1 ? "" : "s"}</Typography.Text>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => setAdding(true)}>Add user</Button>
       </Flex>
       <Table<Row>
@@ -141,7 +140,7 @@ export default function UsersDialog({ me, onClose }: Props) {
       />
       {adding && <AddUserDialog onClose={() => setAdding(false)} onDone={() => { setAdding(false); load(); }} />}
       {resetting && <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} onDone={() => { setResetting(null); load(); }} />}
-    </Modal>
+    </>
   );
 }
 

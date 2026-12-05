@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { App, Avatar, Button, Dropdown, Empty, Flex, Layout, Menu, Popconfirm, Segmented, Tag, Tooltip, Typography, type MenuProps } from "antd";
+import { App, Avatar, Badge, Button, Dropdown, Empty, Flex, Layout, Menu, Popconfirm, Segmented, Tabs, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
   AppstoreOutlined,
   ApartmentOutlined,
@@ -19,12 +19,14 @@ import {
   TeamOutlined,
   PlusOutlined,
   SettingOutlined,
+  ThunderboltFilled,
+  HistoryOutlined,
+  RobotOutlined,
+  WarningOutlined,
 } from "@ant-design/icons";
 import { api, type Agent, type BoardGroup, type Project, type Trigger, type Usage } from "../lib/api";
 import { signOut, type SessionUser } from "../lib/auth";
-import ChangePasswordDialog from "./ChangePasswordDialog";
-import UsersDialog from "./UsersDialog";
-import SettingsDialog from "./SettingsDialog";
+import SettingsPage, { type SettingsSection } from "./SettingsPage";
 import FileBrowser from "./FileBrowser";
 import { shortPath } from "../lib/format";
 import { C } from "../theme";
@@ -33,19 +35,32 @@ import AgentDetailModal from "./AgentDetailModal";
 import AgentDialog from "./AgentDialog";
 import Board from "./Board";
 import TriggerDialog from "./TriggerDialog";
+import InboxView from "./InboxView";
+import ProjectHistory from "./ProjectHistory";
+import type { TriggerInput } from "../lib/api";
 import ProjectDialog from "./ProjectDialog";
 import UsageWidget from "./UsageWidget";
 
 interface Props {
   user: SessionUser;
+  onUserChanged: () => void;
 }
 
-/** "all" | "none" (agents without project) | project id. Mirrored in the URL hash. */
+/** "all" | project id. Mirrored in the URL hash: #p/<id>[/inbox|/files]. */
 type View = string;
+type Tab = "inbox" | "config" | "files" | "history";
 
-function readHash(): View {
+/** #settings/<section>: the settings page (null when not shown). */
+function readSettings(): SettingsSection | null {
   const h = decodeURIComponent(window.location.hash.slice(1));
-  return h.startsWith("p/") ? h.slice(2) : h === "none" ? "none" : "all";
+  return h === "settings" || h.startsWith("settings/") ? ((h.split("/")[1] || "profile") as SettingsSection) : null;
+}
+
+function readHash(): { view: View; tab: Tab } {
+  const h = decodeURIComponent(window.location.hash.slice(1));
+  if (!h.startsWith("p/")) return { view: "all", tab: "config" };
+  const [id, tab] = h.slice(2).split("/");
+  return { view: id, tab: tab === "inbox" || tab === "files" || tab === "history" ? tab : "config" };
 }
 
 function stats(list: Agent[]) {
@@ -53,14 +68,13 @@ function stats(list: Agent[]) {
     (acc, a) => {
       if (a.runtime.status === "busy") acc.busy++;
       if (a.runtime.status === "busy" || a.runtime.status === "idle") acc.running++;
-      if (a.cron_enabled) acc.scheduled++;
       return acc;
     },
-    { total: list.length, running: 0, busy: 0, scheduled: 0 },
+    { total: list.length, running: 0, busy: 0 },
   );
 }
 
-function SideLabel({ icon, name, count, busy, paused }: { icon: React.ReactNode; name: string; count: number; busy: number; paused?: boolean }) {
+function SideLabel({ icon, name, count, busy, paused, inbox }: { icon: React.ReactNode; name: string; count: number; busy: number; paused?: boolean; inbox?: number }) {
   return (
     <span className="side-label" style={paused ? { opacity: 0.6 } : undefined}>
       {icon}
@@ -75,12 +89,18 @@ function SideLabel({ icon, name, count, busy, paused }: { icon: React.ReactNode;
           <span className="status-dot pulse" style={{ background: C.busy, color: C.busy }} />
         </Tooltip>
       )}
+      {inbox ? (
+        <Tooltip title={`${inbox} item${inbox === 1 ? "" : "s"} in the inbox`}>
+          <Badge count={inbox} size="small" color="#c8f560" style={{ color: "#0b0d11", boxShadow: "none" }} />
+        </Tooltip>
+      ) : null}
       <span className="side-count">{count}</span>
     </span>
   );
 }
 
-export default function Dashboard({ user }: Props) {
+export default function Dashboard({ user, onUserChanged }: Props) {
+  const [settings, setSettings] = useState<SettingsSection | null>(readSettings);
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [triggers, setTriggers] = useState<Trigger[]>([]);
@@ -88,21 +108,28 @@ export default function Dashboard({ user }: Props) {
   const [mode, setModeState] = useState<"board" | "list">(() => (localStorage.getItem("agents.view") as "board" | "list") || "board");
   // ?agent=<id> (links in notifications) opens that agent's detail view.
   const [detailId, setDetailId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("agent"));
-  const [account, setAccount] = useState<"users" | "password" | "settings" | null>(null);
-  const [filesOf, setFilesOf] = useState<Project | null>(null);
 
   useEffect(() => {
+    // ?agent=<id> and ?inbox=<project id> come from notification links
     const url = new URL(window.location.href);
-    if (url.searchParams.has("agent")) {
+    const inbox = url.searchParams.get("inbox");
+    if (inbox) url.hash = `p/${inbox}/inbox`;
+    if (url.searchParams.has("agent") || inbox) {
       url.searchParams.delete("agent");
+      url.searchParams.delete("inbox");
       window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+      if (inbox) {
+        setViewState(inbox);
+        setTabState("inbox");
+      }
     }
   }, []);
-  const [triggerEdit, setTriggerEdit] = useState<{ trigger?: Trigger; sourceId: string; targetId: string } | null>(null);
+  const [triggerEdit, setTriggerEdit] = useState<{ trigger?: Trigger; projectId: string; initial?: Partial<TriggerInput> } | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [fsRoot, setFsRoot] = useState("");
-  const [view, setViewState] = useState<View>(readHash);
-  const [editing, setEditing] = useState<Agent | "new" | null>(null);
+  const [view, setViewState] = useState<View>(() => readHash().view);
+  const [tab, setTabState] = useState<Tab>(() => readHash().tab);
+  const [editing, setEditing] = useState<Agent | "agent" | "shell" | null>(null);
   const [editingProject, setEditingProject] = useState<Project | "new" | null>(null);
   const [offline, setOffline] = useState(false);
   const [siderCollapsed, setSiderCollapsedState] = useState(() => localStorage.getItem("agents.sider") === "collapsed");
@@ -111,13 +138,26 @@ export default function Dashboard({ user }: Props) {
     localStorage.setItem("agents.sider", v ? "collapsed" : "open");
   };
 
-  const setView = (v: View) => {
-    window.location.hash = v === "all" ? "" : v === "none" ? "none" : `p/${v}`;
+  const setView = (v: View, t: Tab = "config") => {
+    window.location.hash = v === "all" ? "" : `p/${v}${t === "config" ? "" : `/${t}`}`;
     setViewState(v);
+    setTabState(t);
+    setSettings(null);
+  };
+  const openSettings = (s: SettingsSection) => {
+    window.location.hash = `settings/${s}`;
+    setSettings(s);
   };
 
   useEffect(() => {
-    const onHash = () => setViewState(readHash());
+    const onHash = () => {
+      const s = readSettings();
+      setSettings(s);
+      if (s) return; // the project view underneath stays as it was
+      const h = readHash();
+      setViewState(h.view);
+      setTabState(h.tab);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -146,16 +186,16 @@ export default function Dashboard({ user }: Props) {
 
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const current = projectById.get(view);
-  const effectiveView = view === "all" || view === "none" || current ? view : "all";
+  const effectiveView = view === "all" || current ? view : "all";
 
   const visible = useMemo(() => {
     if (!agents) return null;
     if (effectiveView === "all") return agents;
-    if (effectiveView === "none") return agents.filter((a) => !a.project_id || !projectById.has(a.project_id));
     return agents.filter((a) => a.project_id === effectiveView);
-  }, [agents, effectiveView, projectById]);
-
-  const unassigned = agents?.filter((a) => !a.project_id || !projectById.has(a.project_id)) ?? [];
+  }, [agents, effectiveView]);
+  const visibleTriggers = triggers.filter((t) => effectiveView === "all" || t.project_id === effectiveView);
+  const scheduledCount = visibleTriggers.filter((t) => t.when === "schedule" && t.enabled).length;
+  const targetProject = current ?? projects[0];
   const global = stats(agents ?? []);
   const local = stats(visible ?? []);
   const anyExpanded = visible?.some((a) => !a.collapsed);
@@ -190,7 +230,7 @@ export default function Dashboard({ user }: Props) {
   }
 
   const menuItems: MenuProps["items"] = [
-    { key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All agents" count={global.total} busy={global.busy} /> },
+    { key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All nodes" count={global.total} busy={global.busy} /> },
     {
       type: "group",
       key: "projects",
@@ -207,12 +247,18 @@ export default function Dashboard({ user }: Props) {
           const s = stats(agents?.filter((a) => a.project_id === p.id) ?? []);
           return {
             key: p.id,
-            label: <SideLabel icon={<span className="swatch" style={{ background: p.color }} />} name={p.name} count={s.total} busy={s.busy} paused={p.paused} />,
+            label: (
+              <SideLabel
+                icon={p.error ? <WarningOutlined style={{ color: C.busy }} /> : <span className="swatch" style={{ background: p.color }} />}
+                name={p.name}
+                count={s.total}
+                busy={s.busy}
+                paused={p.paused}
+                inbox={p.inbox_count}
+              />
+            ),
           };
         }),
-        ...(unassigned.length
-          ? [{ key: "none", label: <SideLabel icon={<InboxOutlined />} name="No project" count={unassigned.length} busy={stats(unassigned).busy} /> }]
-          : []),
       ],
     },
   ];
@@ -224,20 +270,22 @@ export default function Dashboard({ user }: Props) {
     <Layout style={{ minHeight: "100%", background: "transparent" }}>
       <Layout.Header className="app-header">
         <Flex align="center" gap={10}>
-          <Tooltip title={siderCollapsed ? "Show sidebar" : "Hide sidebar"}>
-            <Button
-              type="text"
-              icon={siderCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-              onClick={() => setSiderCollapsed(!siderCollapsed)}
-            />
-          </Tooltip>
+          {!settings && (
+            <Tooltip title={siderCollapsed ? "Show sidebar" : "Hide sidebar"}>
+              <Button
+                type="text"
+                icon={siderCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+                onClick={() => setSiderCollapsed(!siderCollapsed)}
+              />
+            </Tooltip>
+          )}
           <div className="logo-mark"><CodeOutlined /></div>
           <span className="mono" style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em" }}>agents</span>
         </Flex>
         {global.total > 0 && (
           <div className="stat-row" style={{ borderLeft: "1px solid #1b2029", paddingLeft: 18 }}>
             <span><b>{projects.length}</b> projects</span>
-            <span><b>{global.total}</b> agents</span>
+            <span><b>{global.total}</b> nodes</span>
             <span><b style={{ color: C.idle }}>{global.running}</b> running</span>
             <span><b style={{ color: C.busy }}>{global.busy}</b> working</span>
           </div>
@@ -253,11 +301,11 @@ export default function Dashboard({ user }: Props) {
               { type: "divider" },
               ...(isAdmin
                 ? [
-                    { key: "settings", icon: <SettingOutlined />, label: "Settings", onClick: () => setAccount("settings") },
-                    { key: "users", icon: <TeamOutlined />, label: "Users", onClick: () => setAccount("users") },
+                    { key: "users", icon: <TeamOutlined />, label: "Users", onClick: () => openSettings("users") },
                   ]
                 : []),
-              { key: "password", icon: <KeyOutlined />, label: "Change password", onClick: () => setAccount("password") },
+              { key: "settings", icon: <SettingOutlined />, label: "Settings", onClick: () => openSettings(isAdmin ? "notifications" : "profile") },
+              { key: "password", icon: <KeyOutlined />, label: "Change password", onClick: () => openSettings("password") },
               { type: "divider" },
               { key: "out", icon: <LogoutOutlined />, label: "Sign out", onClick: () => signOut().then(() => window.location.reload()) },
             ],
@@ -267,6 +315,15 @@ export default function Dashboard({ user }: Props) {
         </Dropdown>
       </Layout.Header>
 
+      {settings ? (
+        <SettingsPage
+          section={settings}
+          user={user}
+          onSection={openSettings}
+          onBack={() => setView(view, tab)}
+          onUserChanged={onUserChanged}
+        />
+      ) : (
       <Layout style={{ background: "transparent" }}>
         <Layout.Sider
           width={260}
@@ -293,7 +350,7 @@ export default function Dashboard({ user }: Props) {
           </div>
         </Layout.Sider>
 
-        <Layout.Content style={{ padding: "26px 28px 40px", minWidth: 0 }}>
+        <Layout.Content className="main-content">
           {firstRun ? (
             <Empty
               style={{ marginTop: 100 }}
@@ -302,7 +359,7 @@ export default function Dashboard({ user }: Props) {
                 <div style={{ maxWidth: 420, margin: "12px auto 0" }}>
                   <Typography.Title level={3} style={{ marginBottom: 6 }}>Start with a project</Typography.Title>
                   <Typography.Text type="secondary">
-                    A project is a folder. Its agents are Claude sessions working in it, or in a subfolder.
+                    A project is a folder. Its nodes (Claude agents, shells, triggers) work in it; their configuration lives in its <code>.agentsproject</code> folder.
                   </Typography.Text>
                 </div>
               }
@@ -321,16 +378,17 @@ export default function Dashboard({ user }: Props) {
                   <div style={{ flex: 1, minWidth: 260 }}>
                     <Flex align="center" gap={10}>
                       <Typography.Title level={3} style={{ margin: 0 }} ellipsis>
-                        {current ? current.name : effectiveView === "none" ? "Agents without a project" : "All agents"}
+                        {current ? current.name : "All nodes"}
                       </Typography.Title>
                       {current?.paused && <Tag icon={<PauseCircleOutlined />} variant="filled">paused</Tag>}
                     </Flex>
                     <div className="stat-row" style={{ marginTop: 6 }}>
                       {current && <span title={current.folder}>{shortPath(current.folder, fsRoot)}</span>}
-                      <span><b>{local.total}</b> agents</span>
+                      <span><b>{local.total}</b> nodes</span>
+                      <span><b>{visibleTriggers.length}</b> triggers</span>
                       <span><b style={{ color: C.idle }}>{local.running}</b> running</span>
                       <span><b style={{ color: C.busy }}>{local.busy}</b> working</span>
-                      <span><b>{local.scheduled}</b> scheduled</span>
+                      <span><b>{scheduledCount}</b> scheduled</span>
                     </div>
                     {current?.description && (
                       <Typography.Paragraph type="secondary" style={{ marginTop: 10, marginBottom: 0, maxWidth: 820, whiteSpace: "pre-line" }}>
@@ -339,19 +397,6 @@ export default function Dashboard({ user }: Props) {
                     )}
                   </div>
                   <Flex gap={8} wrap>
-                    <Segmented
-                      value={mode}
-                      onChange={(v) => setMode(v as "board" | "list")}
-                      options={[
-                        { value: "board", icon: <ApartmentOutlined />, label: "Board" },
-                        { value: "list", icon: <BarsOutlined />, label: "List" },
-                      ]}
-                    />
-                    {mode === "list" && visible.length > 1 && (
-                      <Button icon={anyExpanded ? <CompressOutlined /> : <ExpandOutlined />} onClick={() => setAllCollapsed(!!anyExpanded)}>
-                        {anyExpanded ? "Collapse all" : "Expand all"}
-                      </Button>
-                    )}
                     {current && (current.paused ? (
                       <Tooltip title="Schedules, triggers and autostart work again">
                         <Button icon={<PlayCircleOutlined style={{ color: C.idle }} />} onClick={() => setPaused(current, false)}>Activate</Button>
@@ -359,7 +404,7 @@ export default function Dashboard({ user }: Props) {
                     ) : (
                       <Popconfirm
                         title="Pause this project?"
-                        description={<div style={{ maxWidth: 280 }}>Schedules, triggers and autostart stop for its agents. Running sessions keep running and you can still prompt them by hand.</div>}
+                        description={<div style={{ maxWidth: 280 }}>Schedules, triggers and autostart stop for its nodes. Running sessions keep running and you can still prompt them by hand.</div>}
                         okText="Pause"
                         onConfirm={() => setPaused(current, true)}
                       >
@@ -367,43 +412,102 @@ export default function Dashboard({ user }: Props) {
                       </Popconfirm>
                     ))}
                     {current && (
-                      <Button icon={<FolderOpenOutlined />} onClick={() => setFilesOf(current)}>Files</Button>
-                    )}
-                    {current && (
                       <Button icon={<SettingOutlined />} onClick={() => setEditingProject(current)}>Project</Button>
                     )}
-                    <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing("new")}>New agent</Button>
+                    {targetProject && (
+                      <Dropdown
+                        trigger={["click"]}
+                        menu={{
+                          items: [
+                            { key: "agent", icon: <RobotOutlined />, label: "Agent", extra: "Claude", onClick: () => setEditing("agent") },
+                            { key: "shell", icon: <CodeOutlined />, label: "Shell", extra: "service or job", onClick: () => setEditing("shell") },
+                            { key: "trigger", icon: <ThunderboltFilled />, label: "Trigger", extra: "after, schedule, watch, inbox",
+                              onClick: () => setTriggerEdit({ projectId: targetProject.id }) },
+                          ],
+                        }}
+                      >
+                        <Button type="primary" icon={<PlusOutlined />}>New node</Button>
+                      </Dropdown>
+                    )}
                   </Flex>
                 </div>
 
-                {visible.length === 0 ? (
+                {current?.error && (
+                  <Tag color="warning" icon={<WarningOutlined />} style={{ marginBottom: 12, whiteSpace: "normal" }}>
+                    Configuration problem: {current.error}
+                  </Tag>
+                )}
+
+                {current && (
+                  <Tabs
+                    className="project-tabs"
+                    activeKey={tab}
+                    onChange={(k) => setView(current.id, k as Tab)}
+                    items={[
+                      { key: "inbox", label: <span><InboxOutlined /> Inbox {current.inbox_count ? <Badge count={current.inbox_count} size="small" color="#c8f560" style={{ color: "#0b0d11", boxShadow: "none", marginLeft: 4 }} /> : null}</span> },
+                      { key: "config", label: <span><ApartmentOutlined /> Configuration</span> },
+                      { key: "files", label: <span><FolderOpenOutlined /> Files</span> },
+                      { key: "history", label: <span><HistoryOutlined /> History</span> },
+                    ]}
+                    tabBarExtraContent={tab === "config" ? (
+                      <Flex gap={8}>
+                        {mode === "list" && visible.length > 1 && (
+                          <Button size="small" icon={anyExpanded ? <CompressOutlined /> : <ExpandOutlined />} onClick={() => setAllCollapsed(!!anyExpanded)}>
+                            {anyExpanded ? "Collapse all" : "Expand all"}
+                          </Button>
+                        )}
+                        <Segmented
+                          size="small"
+                          value={mode}
+                          onChange={(v) => setMode(v as "board" | "list")}
+                          options={[
+                            { value: "board", icon: <ApartmentOutlined />, label: "Board" },
+                            { value: "list", icon: <BarsOutlined />, label: "List" },
+                          ]}
+                        />
+                      </Flex>
+                    ) : null}
+                  />
+                )}
+
+                <div className={`tab-body ${current && tab === "config" && mode === "list" ? "tab-body-scroll" : ""}`}>
+                {current && tab === "inbox" ? (
+                  <InboxView project={current} onChanged={refresh} onConfigure={() => setEditingProject(current)} />
+                ) : current && tab === "files" ? (
+                  <FileBrowser key={current.id} project={current} />
+                ) : current && tab === "history" ? (
+                  <ProjectHistory projectId={current.id} agents={visible} triggers={visibleTriggers} />
+                ) : visible.length === 0 && visibleTriggers.length === 0 ? (
                   <Empty
                     style={{ padding: "60px 0", border: "1px dashed #252b37", borderRadius: 12 }}
                     image={Empty.PRESENTED_IMAGE_SIMPLE}
                     description={
                       <>
-                        <div>No agents {current ? "in this project" : ""} yet</div>
+                        <div>No nodes {current ? "in this project" : ""} yet</div>
                         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                          {current ? `Agents work in ${shortPath(current.folder, fsRoot)} or a subfolder of it.` : "Create a project first, then add agents to it."}
+                          {current ? `Nodes work in ${shortPath(current.folder, fsRoot)} or a subfolder of it.` : "Create a project first, then add nodes to it."}
                         </Typography.Text>
                       </>
                     }
                   >
-                    <Button icon={<PlusOutlined />} onClick={() => setEditing("new")}>New agent</Button>
+                    {targetProject && <Button icon={<PlusOutlined />} onClick={() => setEditing("agent")}>New agent</Button>}
                   </Empty>
-                ) : mode === "board" ? (
+                ) : mode === "board" || !current ? (
                   <Board
                     agents={visible}
                     triggers={triggers}
                     groups={groups}
-                    scope={effectiveView === "all" ? { kind: "all" } : effectiveView === "none" ? { kind: "none" } : { kind: "project", id: effectiveView }}
+                    scope={effectiveView === "all" ? { kind: "all" } : { kind: "project", id: effectiveView }}
                     onChanged={refresh}
                     projectById={projectById}
                     fsRoot={fsRoot}
                     showProject={effectiveView === "all"}
                     onOpen={(a) => setDetailId(a.id)}
-                    onConnect={(sourceId, targetId) => setTriggerEdit({ sourceId, targetId })}
-                    onEditTrigger={(t) => setTriggerEdit({ trigger: t, sourceId: t.source_id, targetId: t.target_id })}
+                    onOpenTrigger={(t) => setTriggerEdit({ trigger: t, projectId: t.project_id })}
+                    onConnect={(sourceId, targetId, at) => {
+                      const src = agentById.get(sourceId);
+                      if (src) setTriggerEdit({ projectId: src.project_id, initial: { when: "after", source_id: sourceId, target_ids: [targetId], board_x: at.x, board_y: at.y } });
+                    }}
                   />
                 ) : (
                   <div className="agent-grid">
@@ -411,8 +515,8 @@ export default function Dashboard({ user }: Props) {
                       <AgentCard
                         key={a.id}
                         agent={a}
-                        project={a.project_id ? projectById.get(a.project_id) : undefined}
-                        showProject={effectiveView === "all"}
+                        project={projectById.get(a.project_id)}
+                        showProject={false}
                         fsRoot={fsRoot}
                         onChange={refresh}
                         onEdit={() => setEditing(a)}
@@ -421,44 +525,49 @@ export default function Dashboard({ user }: Props) {
                     ))}
                   </div>
                 )}
+                </div>
               </>
             )
           )}
         </Layout.Content>
       </Layout>
+      )}
 
       {detail && (
         <AgentDetailModal
           agent={detail}
           agents={agents ?? []}
           triggers={triggers}
-          project={detail.project_id ? projectById.get(detail.project_id) : undefined}
+          project={projectById.get(detail.project_id)}
           fsRoot={fsRoot}
+          projects={projects}
           onClose={() => setDetailId(null)}
           onChange={refresh}
-          onEdit={() => setEditing(detail)}
-          onEditTrigger={(t) => setTriggerEdit({ trigger: t, sourceId: t.source_id, targetId: t.target_id })}
+          onEditTrigger={(t) => setTriggerEdit({ trigger: t, projectId: t.project_id })}
         />
       )}
-      {triggerEdit && agentById.get(triggerEdit.sourceId) && agentById.get(triggerEdit.targetId) && (
+      {triggerEdit && (
         <TriggerDialog
-          trigger={triggerEdit.trigger}
-          source={agentById.get(triggerEdit.sourceId)!}
-          target={agentById.get(triggerEdit.targetId)!}
+          key={triggerEdit.trigger?.id ?? "new"}
+          trigger={triggerEdit.trigger ? (triggers.find((t) => t.id === triggerEdit.trigger!.id) ?? triggerEdit.trigger) : undefined}
+          projectId={triggerEdit.projectId}
+          nodes={(agents ?? []).filter((a) => a.project_id === triggerEdit.projectId)}
+          initial={triggerEdit.initial}
           onClose={() => setTriggerEdit(null)}
           onSaved={() => { setTriggerEdit(null); refresh(); }}
         />
       )}
-      {editing && (
+      {editing && targetProject && (
         <AgentDialog
-          agent={editing === "new" ? undefined : editing}
+          agent={typeof editing === "string" ? undefined : editing}
+          kind={typeof editing === "string" ? editing : undefined}
           projects={projects}
-          defaultProjectId={current?.id ?? (effectiveView === "all" ? projects[0]?.id : null)}
+          defaultProjectId={targetProject.id}
           fsRoot={fsRoot}
           onClose={() => setEditing(null)}
           onSaved={() => {
-            // a deleted agent must not stay open in the detail modal
-            if (editing !== "new" && detailId === editing.id) setDetailId(null);
+            // a deleted node must not stay open in the detail modal
+            if (typeof editing !== "string" && detailId === editing.id) setDetailId(null);
             setEditing(null);
             refresh();
           }}
@@ -467,7 +576,6 @@ export default function Dashboard({ user }: Props) {
       {editingProject && (
         <ProjectDialog
           project={editingProject === "new" ? undefined : editingProject}
-          agentCount={editingProject === "new" ? 0 : (agents?.filter((a) => a.project_id === editingProject.id).length ?? 0)}
           fsRoot={fsRoot}
           onClose={() => setEditingProject(null)}
           onSaved={(p) => {
@@ -477,10 +585,6 @@ export default function Dashboard({ user }: Props) {
           }}
         />
       )}
-      {account === "users" && <UsersDialog me={user} onClose={() => setAccount(null)} />}
-      {account === "settings" && <SettingsDialog onClose={() => setAccount(null)} />}
-      {filesOf && <FileBrowser project={filesOf} onClose={() => setFilesOf(null)} />}
-      {account === "password" && <ChangePasswordDialog onClose={() => setAccount(null)} onDone={() => setAccount(null)} />}
     </Layout>
   );
 }

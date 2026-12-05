@@ -9,12 +9,13 @@ const META: Record<Status, { label: string; color: string; pulse?: boolean }> = 
 };
 
 export default function StatusBadge({ status, exitCode }: { status: Status; exitCode?: number | null }) {
-  const m = META[status];
+  // a job that finished cleanly is done, not dead
+  const m = status === "exited" && exitCode === 0 ? { label: "done", color: C.muted, pulse: false } : META[status];
   return (
     <span className="status-pill" style={{ color: m.color, borderColor: `color-mix(in srgb, ${m.color} 35%, transparent)` }}>
       <span className={`status-dot ${m.pulse ? "pulse" : ""}`} style={{ background: m.color, color: m.color }} />
       {m.label}
-      {status === "exited" && exitCode != null && <span style={{ opacity: 0.7 }}>({exitCode})</span>}
+      {status === "exited" && exitCode != null && exitCode !== 0 && <span style={{ opacity: 0.7 }}>({exitCode})</span>}
     </span>
   );
 }

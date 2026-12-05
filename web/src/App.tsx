@@ -18,7 +18,7 @@ function Gate() {
   const user = data.user as SessionUser;
   return (
     <>
-      <Dashboard user={user} />
+      <Dashboard user={user} onUserChanged={() => refetch()} />
       {user.mustChangePassword && <ChangePasswordDialog forced onClose={() => {}} onDone={() => refetch()} />}
     </>
   );

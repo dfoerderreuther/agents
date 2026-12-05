@@ -30,15 +30,19 @@ interface Props {
   /** "modal": always expanded, taller terminal, no collapse affordance. */
   variant?: "card" | "modal";
   footer?: React.ReactNode;
+  /** Modal: tab bar under the header, and the panel of a non-main tab (the terminal stays mounted, hidden). */
+  tabs?: React.ReactNode;
+  panel?: React.ReactNode;
 }
 
-export default function AgentCard({ agent: rawAgent, project, showProject, fsRoot, onChange, onEdit, onToggle, variant = "card", footer }: Props) {
+export default function AgentCard({ agent: rawAgent, project, showProject, fsRoot, onChange, onEdit, onToggle, variant = "card", footer, tabs, panel }: Props) {
   const modal = variant === "modal";
   const agent = modal ? { ...rawAgent, collapsed: false } : rawAgent;
   const { message } = App.useApp();
   const [pending, setPending] = useState<string | null>(null);
   const { status, started_at, exit_code } = agent.runtime;
   const headless = agent.mode === "headless";
+  const isJob = agent.kind === "shell" && agent.run === "job";
   const hasSession = status !== "stopped";
   const running = status === "idle" || status === "busy";
   const t = agent.telemetry && running && !headless ? agent.telemetry : null;
@@ -79,7 +83,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
             </span>
           )}
           <span className="path" title={agent.home_dir}>{rel != null ? `./${rel}` : shortPath(agent.home_dir, fsRoot)}</span>
-          {agent.mode === "shell" && <Tooltip title={agent.command ? `Shell, runs ${agent.command} at start` : "Shell"}><span>shell</span></Tooltip>}
+          {agent.kind === "shell" && <Tooltip title={agent.command ? `${isJob ? "Job" : "Service"}: ${agent.command}` : "Shell"}><span>{isJob ? "job" : "shell"}</span></Tooltip>}
           {headless && <Tooltip title={`Runs claude -p per prompt · ${agent.permission_mode}${agent.allowed_tools ? ` · ${agent.allowed_tools}` : ""}`}><span>headless</span></Tooltip>}
           {running && started_at && !headless && <span>up {uptime(started_at)}</span>}
           {t?.model ? <span>{t.model}</span> : agent.model && <span>{agent.model}</span>}
@@ -99,11 +103,11 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
 
   const extra = (
     <Flex align="center" gap={2} onClick={stop}>
-      {agent.cron_enabled && agent.next_run && (
+      {agent.next_run && (
         <Tooltip
           title={
             <>
-              <div className="mono">{agent.cron_expr}</div>
+              <div>Next scheduled run</div>
               {agent.last_run && <div>last: {agent.last_run.result} ({relTime(agent.last_run.at)})</div>}
             </>
           }
@@ -113,13 +117,24 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           </Tag>
         </Tooltip>
       )}
-      {agent.cron_prompt && (
-        <Tooltip title="Send scheduled prompt now">
+      {agent.kind === "agent" && agent.prompt.trim() && (
+        <Tooltip title={<>Run its prompt now<div className="mono" style={{ fontSize: 11, opacity: 0.7 }}>{agent.prompt.split("\n")[0].slice(0, 80)}</div></>}>
           <Button type="text" icon={<SendOutlined />} loading={pending === "prompt"}
             onClick={() => act("prompt", () => api.prompt(agent.id), "Prompt queued")} />
         </Tooltip>
       )}
-      {headless ? (
+      {isJob ? (
+        running ? (
+          <Popconfirm title="Stop this job?" okText="Stop" okButtonProps={{ danger: true }} onConfirm={() => act("stop", () => api.stop(agent.id))}>
+            <Tooltip title="Stop"><Button type="text" icon={<PauseCircleOutlined />} loading={pending === "stop"} /></Tooltip>
+          </Popconfirm>
+        ) : (
+          <Tooltip title="Run the job">
+            <Button type="text" icon={<PlayCircleOutlined style={{ color: C.idle }} />} loading={pending === "start"}
+              onClick={() => act("start", () => api.start(agent.id))} />
+          </Tooltip>
+        )
+      ) : headless ? (
         status === "busy" && (
           <Tooltip title="Cancel the current run">
             <Button type="text" icon={<StopOutlined />} loading={pending === "cancel"} onClick={() => act("cancel", () => api.cancel(agent.id))} />
@@ -149,7 +164,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
     </Flex>
   );
 
-  const warn = agent.last_run && !["sent", "running"].includes(agent.last_run.result) && Date.now() / 1000 - agent.last_run.at < 86400;
+  const warn = agent.last_run && /^(failed|skipped)/.test(agent.last_run.result) && Date.now() / 1000 - agent.last_run.at < 86400;
 
   return (
     <Card
@@ -177,11 +192,16 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           banner
           showIcon
           style={{ fontSize: 12, padding: "4px 14px" }}
-          title={<span className="mono" style={{ fontSize: 11.5 }}>{agent.last_run!.source} prompt {relTime(agent.last_run!.at)}: {agent.last_run!.result}</span>}
+          title={<span className="mono" style={{ fontSize: 11.5 }}>{agent.last_run!.source} · {relTime(agent.last_run!.at)}: {agent.last_run!.result}</span>}
         />
       )}
+      {tabs}
+      {(() => {
+        const content = (
+          <>
+      {panel && <div className="node-panel">{panel}</div>}
       {!agent.collapsed && (
-        <div className="term-wrap" style={modal ? { height: "min(62vh, 640px)", resize: "none" } : undefined}>
+        <div className="term-wrap" style={modal ? { flex: 1, minHeight: 0, height: "auto", resize: "none", display: panel ? "none" : undefined } : undefined}>
           {headless ? (
             <Transcript agent={agent} onChange={onChange} />
           ) : hasSession ? (
@@ -192,10 +212,10 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
                 <div className="mono" style={{ color: "#c3c8d3", marginBottom: 6 }}>
                   <span style={{ color: agent.color }}>$</span> {agent.command || (agent.mode === "shell" ? "shell" : "claude")}
                 </div>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>Session not running</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>{isJob ? "Not run yet" : "Session not running"}</Typography.Text>
                 <div style={{ marginTop: 16 }}>
                   <Button icon={<PlayCircleOutlined />} loading={pending === "start"} onClick={() => act("start", () => api.start(agent.id))}>
-                    Start session
+                    {isJob ? "Run job" : "Start session"}
                   </Button>
                 </div>
               </div>
@@ -203,7 +223,12 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           )}
         </div>
       )}
-      {footer}
+            {!panel && footer}
+          </>
+        );
+        // Modal: one fixed-height body for every tab, so switching tabs never resizes the dialog.
+        return modal ? <div className="node-body">{content}</div> : content;
+      })()}
     </Card>
   );
 }
