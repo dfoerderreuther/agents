@@ -278,6 +278,13 @@ a regular user (no settings, no users). To use it from your own Claude Code on t
 claude mcp add agents -e PYTHONPATH=$PWD/backend -- $PWD/backend/.venv/bin/python -m app.mcp_server
 ```
 
+### Collapsing groups
+
+The **−** in a group's label collapses it into one card (name, number of nodes and triggers, how many are
+working); **+** or a double click opens it again. Links to and from its members attach to the card, and
+nodes to the right of (or below) the group move along, so the board keeps its spacing either way. Auto
+layout treats a collapsed group as its card. Stored as `collapsed: true` on the group in `board.yaml`.
+
 ### Auto layout
 
 **Auto layout** (top left of the board) arranges a project's board left to right along the triggers:

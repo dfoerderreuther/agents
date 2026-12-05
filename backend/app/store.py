@@ -685,11 +685,44 @@ def update_group(group_id: str, data: dict) -> dict | None:
     for p in _projects.values():
         for g in p["_board"]["groups"]:
             if g["id"] == group_id:
-                g.update({k: v for k, v in data.items() if k in ("name", "color", "x", "y", "width", "height")})
+                was = bool(g.get("collapsed"))
+                g.update({k: v for k, v in data.items() if k in ("name", "color", "x", "y", "width", "height", "collapsed")})
+                if not g.get("collapsed"):
+                    g.pop("collapsed", None)
+                if was != bool(g.get("collapsed")):
+                    _make_room(p, g, was)
                 _save_board(p)
                 _reload(p["id"])
                 return g | {"project_id": p["id"]}
     return None
+
+
+def _make_room(p: dict, g: dict, was_collapsed: bool) -> None:
+    """Collapsing or expanding a group: move what lies to its right (and below it) by the change in size,
+    so the board keeps its spacing instead of overlapping."""
+    from .layout import COLLAPSED
+
+    cw, ch = COLLAPSED
+    old_w, old_h = (cw, ch) if was_collapsed else (g["width"], g["height"])
+    new_w, new_h = (g["width"], g["height"]) if was_collapsed else (cw, ch)
+    dx, dy = new_w - old_w, new_h - old_h
+    right, bottom = g["x"] + old_w, g["y"] + old_h
+
+    def shift(item: dict) -> None:
+        x, y = item.get("x"), item.get("y")
+        if x is None or y is None:
+            return
+        if x >= right - 10:
+            item["x"] = round(x + dx)
+        elif y >= bottom - 10 and x < right:
+            item["y"] = round(y + dy)
+
+    for entry in p["_board"]["nodes"].values():
+        if not entry.get("group"):  # members move with their group
+            shift(entry)
+    for other in p["_board"]["groups"]:
+        if other is not g:
+            shift(other)
 
 
 def delete_group(group_id: str) -> None:

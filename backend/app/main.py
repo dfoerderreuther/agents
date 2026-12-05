@@ -286,6 +286,7 @@ class GroupUpdate(BaseModel):
     y: float | None = None
     width: float | None = Field(default=None, ge=120, le=20000)
     height: float | None = Field(default=None, ge=80, le=20000)
+    collapsed: bool | None = None  # shown as one small card; links attach to it
 
     @field_validator("color")
     @classmethod

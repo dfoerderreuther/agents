@@ -17,6 +17,7 @@ GROUP_HEAD = 48  # room for the group's label
 COMPONENT_GAP = 90
 ORIGIN = (60, 60)
 GRID_COLS = 4
+COLLAPSED = (240, 76)  # a collapsed group on the board (matches the web board)
 
 
 def _layers(ids: list[str], edges: list[tuple[str, str]]) -> dict[str, int]:
@@ -189,6 +190,7 @@ def layout(nodes: list[dict], groups: list[dict], sizes: dict[str, tuple[float, 
     node_pos: dict[str, tuple[float, float]] = {}
     group_box: dict[str, tuple[float, float, float, float]] = {}
     block_size = dict(size)  # top level: ungrouped nodes and groups as blocks
+    expanded: dict[str, tuple[float, float]] = {}  # a group's size when open (kept while collapsed)
     for g in groups:
         ms = [n["id"] for n in nodes if member.get(n["id"]) == g["id"]]
         if not ms:
@@ -198,7 +200,8 @@ def layout(nodes: list[dict], groups: list[dict], sizes: dict[str, tuple[float, 
         w, h = _bbox(local, size)
         for i, (x, y) in local.items():
             node_pos[i] = (round(x + GROUP_PAD), round(y + GROUP_HEAD))
-        block_size[g["id"]] = (w + 2 * GROUP_PAD, h + GROUP_HEAD + GROUP_PAD)
+        expanded[g["id"]] = (w + 2 * GROUP_PAD, h + GROUP_HEAD + GROUP_PAD)
+        block_size[g["id"]] = COLLAPSED if g.get("collapsed") else expanded[g["id"]]
 
     def block(i: str) -> str:
         return member.get(i, i)
@@ -209,7 +212,7 @@ def layout(nodes: list[dict], groups: list[dict], sizes: dict[str, tuple[float, 
     for i, (x, y) in top.items():
         x, y = round(x + ORIGIN[0]), round(y + ORIGIN[1])
         if i in gids:
-            w, h = block_size[i]
+            w, h = expanded[i]
             group_box[i] = (x, y, round(w), round(h))
         else:
             node_pos[i] = (x, y)

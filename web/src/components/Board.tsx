@@ -30,6 +30,8 @@ import {
   DeleteOutlined,
   EyeFilled,
   InboxOutlined,
+  MinusSquareOutlined,
+  PlusSquareOutlined,
   SettingOutlined,
   ThunderboltFilled,
 } from "@ant-design/icons";
@@ -46,6 +48,8 @@ type TriggerNode = Node<TriggerNodeData, "trigger">;
 type BoxNodeData = {
   group: BoardGroup;
   dropTarget: boolean;
+  members: { agents: number; triggers: number; busy: number; colors: string[] };
+  onToggle: (g: BoardGroup) => void;
   onEdit: (g: BoardGroup) => void;
   onResized: (id: string, r: { x: number; y: number; width: number; height: number }) => void;
 };
@@ -57,6 +61,8 @@ type LinkEdge = Edge<LinkEdgeData, "link">;
 const NODE_W = 236;
 const TRIGGER_W = 190;
 const TRIGGER_COLOR = "#ffb84d";
+const COLLAPSED_W = 240; // keep in step with backend/app/layout.py COLLAPSED
+const COLLAPSED_H = 76;
 
 /** Which board scope is shown: every node, or one project. */
 export type BoardScope = { kind: "all" } | { kind: "project"; id: string };
@@ -175,7 +181,33 @@ function TriggerNodeView({ data, selected }: NodeProps<TriggerNode>) {
 
 /** Group frame: dashed outline, coloured label (the drag handle), no fill. */
 function BoxNodeView({ id, data, selected }: NodeProps<BoxNode>) {
-  const { group, dropTarget, onEdit, onResized } = data;
+  const { group, dropTarget, members, onToggle, onEdit, onResized } = data;
+  if (group.collapsed) {
+    const parts = [`${members.agents} node${members.agents === 1 ? "" : "s"}`];
+    if (members.triggers) parts.push(`${members.triggers} trigger${members.triggers === 1 ? "" : "s"}`);
+    return (
+      <div className={`box-card ${selected ? "selected" : ""}`} style={{ ["--box-color" as string]: group.color }} onDoubleClick={() => onToggle(group)}>
+        <Handle type="target" id="l" position={Position.Left} className="board-handle" />
+        <Handle type="target" id="t" position={Position.Top} className="board-handle" />
+        <Flex align="center" gap={8}>
+          <span className="box-card-swatch" />
+          <span className="box-card-name">{group.name}</span>
+          <Tooltip title="Expand group">
+            <PlusSquareOutlined className="box-card-toggle nodrag" onClick={(e) => { e.stopPropagation(); onToggle(group); }} />
+          </Tooltip>
+        </Flex>
+        <Flex align="center" gap={6} className="box-card-meta">
+          <span className="box-card-dots">
+            {members.colors.slice(0, 8).map((c, i) => <i key={i} style={{ background: c }} />)}
+          </span>
+          <span>{parts.join(" · ")}</span>
+          {members.busy > 0 && <span style={{ color: C.busy }}>· {members.busy} working</span>}
+        </Flex>
+        <Handle type="source" id="r" position={Position.Right} className="board-handle" />
+        <Handle type="source" id="b" position={Position.Bottom} className="board-handle" />
+      </div>
+    );
+  }
   return (
     <>
       <NodeResizer
@@ -193,6 +225,15 @@ function BoxNodeView({ id, data, selected }: NodeProps<BoxNode>) {
       >
         <div className="box-label" style={{ background: group.color }} onDoubleClick={() => onEdit(group)}>
           <span>{group.name}</span>
+          <Tooltip title="Collapse group">
+            <MinusSquareOutlined
+              className="box-label-edit nodrag"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggle(group);
+              }}
+            />
+          </Tooltip>
           <SettingOutlined
             className="box-label-edit nodrag"
             onClick={(e) => {
@@ -376,11 +417,30 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     () => triggers.filter((t) => (scope.kind === "all" ? agents.some((a) => a.project_id === t.project_id) : t.project_id === scope.id)),
     [triggers, agents, scope],
   );
+
   const triggerById = useMemo(() => new Map(visibleTriggers.map((t) => [t.id, t])), [visibleTriggers]);
   const groupById = useMemo(() => new Map(groups.map((g) => [g.id, g])), [groups]);
   const visibleGroups = useMemo(
     () => groups.filter((g) => (scope.kind === "all" ? agents.some((a) => a.project_id === g.project_id) : g.project_id === scope.id)),
     [groups, scope, agents],
+  );  const collapsedIds = useMemo(() => new Set(visibleGroups.filter((g) => g.collapsed).map((g) => g.id)), [visibleGroups]);
+  const membersOf = useCallback(
+    (gid: string) => {
+      const as = agents.filter((a) => a.group_id === gid);
+      return {
+        agents: as.length,
+        triggers: visibleTriggers.filter((t) => t.group_id === gid).length,
+        busy: as.filter((a) => a.runtime.status === "busy").length,
+        colors: as.map((a) => a.color),
+      };
+    },
+    [agents, visibleTriggers],
+  );
+  const toggleGroup = useCallback(
+    (g: BoardGroup) => {
+      api.updateGroup(g.id, { collapsed: !g.collapsed }).then(onChanged).catch((e) => message.error((e as Error).message));
+    },
+    [onChanged, message],
   );
   // next scheduled run per agent (from schedule triggers targeting it)
   const scheduled = useMemo(() => {
@@ -429,7 +489,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
       const boxNodes: BoxNode[] = visibleGroups.map((g) => {
         const old = prevById.get(g.id);
         // a frame moved or resized elsewhere (auto layout, another browser) follows the server
-        const key = `${g.x},${g.y},${g.width},${g.height}`;
+        const key = `${g.x},${g.y},${g.width},${g.height},${!!g.collapsed}`;
         const moved = serverPos.current.has(g.id) && serverPos.current.get(g.id) !== key;
         serverPos.current.set(g.id, key);
         const keep = old && !moved;
@@ -438,12 +498,12 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
           id: g.id,
           type: "box",
           position: keep ? old.position : { x: g.x, y: g.y },
-          width: keep ? old.width ?? g.width : g.width,
-          height: keep ? old.height ?? g.height : g.height,
-          dragHandle: ".box-label",
-          className: "board-box",
-          zIndex: 0,
-          data: { group: g, dropTarget: old?.type === "box" ? old.data.dropTarget : false, onEdit: setEditingGroup, onResized },
+          width: g.collapsed ? COLLAPSED_W : keep ? old.width ?? g.width : g.width,
+          height: g.collapsed ? COLLAPSED_H : keep ? old.height ?? g.height : g.height,
+          dragHandle: g.collapsed ? undefined : ".box-label",
+          className: g.collapsed ? "board-box collapsed" : "board-box",
+          zIndex: g.collapsed ? 10 : 0,
+          data: { group: g, dropTarget: old?.type === "box" ? old.data.dropTarget : false, members: membersOf(g.id), onToggle: toggleGroup, onEdit: setEditingGroup, onResized },
         };
       });
       const slotInGroup = new Map<string, number>();
@@ -482,6 +542,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
           type: "agent",
           position,
           parentId: parent ?? undefined,
+          hidden: !!parent && collapsedIds.has(parent),
           zIndex: 10, // same layer whether grouped or not; frames stay below
           data: { agent: a, project: projectById.get(a.project_id), fsRoot, showProject, scheduled: scheduled.get(a.id) ?? null },
         } as AgentNode;
@@ -489,11 +550,11 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
       const triggerNodes: TriggerNode[] = visibleTriggers.map((t) => {
         const { old, parent, position } = place(t);
         const firing = !!t.last_fired && t.last_fired.result === "queued";
-        return { ...old, id: t.id, type: "trigger", position, parentId: parent ?? undefined, zIndex: 10, data: { trigger: t, firing } } as TriggerNode;
+        return { ...old, id: t.id, type: "trigger", position, parentId: parent ?? undefined, hidden: !!parent && collapsedIds.has(parent), zIndex: 10, data: { trigger: t, firing } } as TriggerNode;
       });
       return [...boxNodes, ...agentNodes, ...triggerNodes]; // parents must precede children
     });
-  }, [agents, visibleTriggers, links, visibleGroups, groupById, projectById, fsRoot, showProject, scheduled, onResized, setNodes]);
+  }, [agents, visibleTriggers, links, visibleGroups, groupById, projectById, fsRoot, showProject, scheduled, onResized, setNodes, collapsedIds, membersOf, toggleGroup]);
 
   // Highlight the frame a node is being dragged over (touches only the frames' data).
   useEffect(() => {
@@ -509,7 +570,10 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const m = new Map<string, { x: number; y: number; w: number; h: number }>();
     for (const n of nodes) {
-      if (n.type === "box") continue;
+      if (n.type === "box") {
+        if (n.data.group.collapsed) m.set(n.id, { x: n.position.x, y: n.position.y, w: COLLAPSED_W, h: COLLAPSED_H });
+        continue;
+      }
       const p = n.parentId ? byId.get(n.parentId) : undefined;
       m.set(n.id, {
         x: n.position.x + (p?.position.x ?? 0),
@@ -546,24 +610,31 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
   );
 
   const edges: LinkEdge[] = useMemo(() => {
+    // a member of a collapsed group is drawn as its group's card: links go to and from the card
+    const shown = (id: string, groupId: string | null) => (groupId && collapsedIds.has(groupId) ? groupId : id);
+    const seen = new Set<string>();
     const out: LinkEdge[] = [];
+    const push = (id: string, from: string, to: string, data: LinkEdgeData, marker: LinkEdge["markerEnd"]) => {
+      if (from === to || seen.has(`${from}>${to}`)) return; // inside one collapsed group, or already drawn
+      seen.add(`${from}>${to}`);
+      out.push({ id, source: from, target: to, ...handlesFor(from, to), type: "link", zIndex: 2, markerEnd: marker, data });
+    };
     for (const t of visibleTriggers) {
       const color = t.color || TRIGGER_COLOR;
       const marker = { type: MarkerType.ArrowClosed, color: t.enabled ? color : C.faint, width: 16, height: 16 };
+      const tNode = shown(t.id, t.group_id);
       const src = t.source_id ? agentById.get(t.source_id) : undefined;
       if (t.when === "after" && src) {
-        out.push({ id: `${t.id}:in`, source: src.id, target: t.id, ...handlesFor(src.id, t.id), type: "link", zIndex: 2, markerEnd: marker,
-          data: { trigger: t, color: src.color, active: src.runtime.status === "busy" } });
+        push(`${t.id}:in`, shown(src.id, src.group_id), tNode, { trigger: t, color: src.color, active: src.runtime.status === "busy" }, marker);
       }
       for (const id of t.target_ids) {
         const tgt = agentById.get(id);
         if (!tgt) continue;
-        out.push({ id: `${t.id}:out:${id}`, source: t.id, target: id, ...handlesFor(t.id, id), type: "link", zIndex: 2, markerEnd: marker,
-          data: { trigger: t, color, active: tgt.runtime.status === "busy" } });
+        push(`${t.id}:out:${id}`, tNode, shown(id, tgt.group_id), { trigger: t, color, active: tgt.runtime.status === "busy" }, marker);
       }
     }
     return out;
-  }, [visibleTriggers, agentById, handlesFor]);
+  }, [visibleTriggers, agentById, handlesFor, collapsedIds]);
 
   /** Absolute position of a node from its live (relative) position; internals lag behind during a drag. */
   const absoluteOf = useCallback(
@@ -581,7 +652,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
       const cx = abs.x + (n.measured?.width ?? NODE_W) / 2;
       const cy = abs.y + (n.measured?.height ?? 90) / 2;
       const projectId = n.type === "agent" ? n.data.agent.project_id : n.type === "trigger" ? n.data.trigger.project_id : null;
-      const boxes = rf.getNodes().filter((x): x is BoxNode => x.type === "box" && x.data.group.project_id === projectId);
+      const boxes = rf.getNodes().filter((x): x is BoxNode => x.type === "box" && !x.data.group.collapsed && x.data.group.project_id === projectId);
       // topmost frame wins, matching paint order
       return [...boxes].reverse().find((b) => {
         const w = b.measured?.width ?? b.width ?? 0;
