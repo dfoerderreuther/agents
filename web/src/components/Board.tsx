@@ -676,7 +676,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     const push = (id: string, from: string, to: string, data: LinkEdgeData, marker: LinkEdge["markerEnd"]) => {
       if (from === to || seen.has(`${from}>${to}`)) return; // inside one collapsed group, or already drawn
       seen.add(`${from}>${to}`);
-      out.push({ id, source: from, target: to, ...handlesFor(from, to), type: "link", zIndex: 2, markerEnd: marker, data });
+      out.push({ id, source: from, target: to, ...handlesFor(from, to), type: "link", zIndex: 25, markerEnd: marker, data });
     };
     for (const t of visibleTriggers) {
       const color = t.color || TRIGGER_COLOR;
@@ -894,7 +894,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
         onConnect={handleConnect}
         isValidConnection={isValidConnection}
         forceColorMode="dark"
-        zIndexMode="manual" // frames 0 < links 2 < nodes 10, grouped or not
+        zIndexMode="manual" // collapsed groups 10 < open groups 20 < links 25 < nodes 30, grouped or not
         fitView
         fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
         minZoom={0.25}
