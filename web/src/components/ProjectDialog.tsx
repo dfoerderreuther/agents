@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, ColorPicker, Divider, Flex, Form, Input, Modal, Popconfirm, Segmented, Space, Typography } from "antd";
+import { Alert, Button, ColorPicker, Divider, Flex, Form, Input, InputNumber, Modal, Popconfirm, Segmented, Space, Typography } from "antd";
 import { DeleteOutlined, FolderOpenOutlined, GithubOutlined, LockOutlined, MinusCircleOutlined, PlusOutlined, RocketOutlined } from "@ant-design/icons";
 import { api, type InboxAction, type InboxConfig, type InboxType, type Kickstart, type Project, type ProjectInput } from "../lib/api";
 import { SWATCHES, shortPath } from "../lib/format";
@@ -27,6 +27,7 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
   const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof ProjectInput>(k: K, v: ProjectInput[K]) => setForm((f) => ({ ...f, [k]: v }));
   const folderLocked = !!project;
+  const [maxRuntime, setMaxRuntime] = useState<number>(project?.max_runtime ?? 10);
   const [inbox, setInbox] = useState<InboxConfig>(project?.inbox ?? { folder: "inbox/open", actions: [] });
   // New projects: start empty, or with a kick start (e.g. clone a GitHub repository and let the assistant set it up)
   const [kickstarts, setKickstarts] = useState<Kickstart[]>([]);
@@ -66,6 +67,7 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
           .filter((t) => t.name || t.pattern || t.actions.length);
         onSaved(await api.updateProject(project.id, {
           name: form.name, color: form.color, description, inbox: { folder: inbox.folder.trim(), actions: clean(inbox.actions), types },
+          max_runtime: maxRuntime,
         }));
       } else {
         if (kick) {
@@ -172,6 +174,16 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
         </Form.Item>
         {project && (
           <>
+            <Divider titlePlacement="start" style={{ fontSize: 13 }}>Health check</Divider>
+            <Form.Item
+              label="Warn when a run takes longer than"
+              extra="Only a warning: the node is marked, you get a notification (Settings → Notifications) and its history gets a line. Nothing is stopped. Shell services are not checked. Triggers whose follow-up doesn't start are flagged too."
+            >
+              <Space.Compact>
+                <InputNumber min={1} max={1440} value={maxRuntime} onChange={(v) => setMaxRuntime(Number(v) || 10)} style={{ width: 100 }} />
+                <Space.Addon>minutes</Space.Addon>
+              </Space.Compact>
+            </Form.Item>
             <Divider titlePlacement="start" style={{ fontSize: 13 }}>Inbox</Divider>
             <Form.Item label="Inbox folder" extra="Agents or scripts put documents to review here (relative to the project folder).">
               <Input style={{ fontFamily: MONO }} value={inbox.folder} onChange={(e) => setInbox({ ...inbox, folder: e.target.value })} placeholder="inbox/open" />

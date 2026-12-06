@@ -762,3 +762,11 @@ body {
 .agent-tab-view .node-body { height: auto; flex: 1; min-height: 0; }
 .agent-tab-label { display: inline-flex; align-items: center; gap: 6px; }
 .agent-tab-dot { width: 6px; height: 6px; border-radius: 50%; animation: pulse-dot 1.2s ease-in-out infinite; }
+
+/* ---- health check marks ---- */
+.health-icon { color: #ffb84d; font-size: 13px; }
+.board-node.health-warn,
+.trigger-node.health-warn {
+  border-color: #ffb84d !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #ffb84d 22%, transparent);
+}

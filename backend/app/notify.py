@@ -40,6 +40,7 @@ DEFAULTS = {
     "login_check": True,
     "login_remind_h": 6,
     "notify_inbox": True,   # new items in a project's inbox
+    "notify_health": True,  # health check: long runs, follow-ups that didn't run
 }
 WAIT_KINDS = {"permission_prompt", "elicitation_dialog"}  # Claude Code notification types
 LOGIN_CHECK_EVERY = 600
@@ -92,6 +93,9 @@ async def send(title: str, message: str, click: str | None = None, s: dict | Non
 def _link(s: dict, agent_id: str | None = None) -> str:
     base = (s.get("public_url") or PUBLIC_URL).rstrip("/")
     return f"{base}/?agent={agent_id}" if agent_id else f"{base}/"
+
+
+link = _link
 
 
 async def inbox_item(project: dict) -> None:

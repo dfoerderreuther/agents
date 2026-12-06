@@ -137,6 +137,7 @@ def _load(project_id: str, folder: str, position: int) -> dict:
         color=str(cfg.get("color") or "#d4ff5c"),
         description=cfg.get("description") or None,
         paused=_bool(cfg.get("paused")),
+        max_runtime=_int(cfg.get("max_runtime"), 10),
         inbox={"folder": str(inbox.get("folder") or DEFAULT_INBOX["folder"]).strip("/"),
                "actions": [{"name": str(a["name"]), "folder": str(a["folder"]).strip("/")} for a in actions],
                "types": _inbox_types(inbox.get("types"))},
@@ -324,6 +325,13 @@ def poll() -> list[str]:
     return changed
 
 
+def _int(v, default: int) -> int:
+    try:
+        return max(1, min(int(v), 1440))
+    except (TypeError, ValueError):
+        return default
+
+
 def _inbox_types(raw) -> list[dict]:
     """Inbox item types: name, file name pattern (optional), own actions."""
     out = []
@@ -367,6 +375,8 @@ def _save_project(p: dict) -> None:
     if p.get("description"):
         data["description"] = p["description"]
     data["paused"] = bool(p.get("paused"))
+    if p.get("max_runtime") and p["max_runtime"] != 10:
+        data["max_runtime"] = p["max_runtime"]  # minutes; the health check warns after this
     data["inbox"] = p.get("inbox") or DEFAULT_INBOX
     _write_yaml(_apdir(p["folder"]) / "project.yaml", data, "Agents project: https://github.com/dfoerderreuther/agents")
 
@@ -403,7 +413,7 @@ def create_project(folder: str, data: dict) -> dict:
 
 def update_project(project_id: str, data: dict) -> dict:
     p = _projects[project_id]
-    for k in ("name", "color", "description", "paused", "inbox"):
+    for k in ("name", "color", "description", "paused", "inbox", "max_runtime"):
         if k in data:
             p[k] = data[k]
     _save_project(p)

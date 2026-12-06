@@ -321,6 +321,15 @@ function NotificationsSection({ data, onData }: { data: Settings; onData: (s: Se
             <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>Sent right away, with a link to the inbox.</Typography.Text>
           </span>
         </Flex>
+        <Flex align="flex-start" gap={12}>
+          <Switch size="small" checked={form.notify_health ?? true} onChange={(v) => set("notify_health", v)} style={{ marginTop: 3 }} />
+          <span>
+            Health check finds an issue
+            <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+              A run takes longer than its project's limit, or a trigger's follow-up didn't start. Once per issue.
+            </Typography.Text>
+          </span>
+        </Flex>
       </Flex>
 
       {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />}

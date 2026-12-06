@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, App, Button, Card, Flex, Popconfirm, Progress, Tag, Tooltip, Typography } from "antd";
 import {
   CaretRightFilled,
+  WarningOutlined,
   ClockCircleOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
@@ -74,6 +75,11 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
         <Flex align="center" gap={10}>
           <Typography.Text strong ellipsis style={{ fontSize: 15 }}>{agent.name}</Typography.Text>
           <StatusBadge status={status} exitCode={exit_code} />
+          {agent.health && (
+            <Tooltip title="Health check (only a warning: nothing was stopped)">
+              <Tag color="warning" icon={<WarningOutlined />} style={{ marginInlineEnd: 0 }}>{agent.health.message}</Tag>
+            </Tooltip>
+          )}
         </Flex>
         <div className="agent-meta" style={{ marginTop: 3 }}>
           {showProject && project && (

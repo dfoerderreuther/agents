@@ -98,6 +98,7 @@ export interface Agent {
   };
   next_run: number | null;
   last_run: { at: number; source: string; result: string } | null;
+  health?: Health | null;
   telemetry: {
     model: string | null;
     context_pct: number | null;
@@ -110,7 +111,15 @@ export interface Agent {
 export type TriggerWhen = "after" | "schedule" | "watch" | "inbox";
 
 /** A trigger node: when something happens, prompt (or start) its target nodes. */
+/** Health check: a node running past its project's limit, or a trigger whose follow-up didn't run. */
+export interface Health {
+  kind: "long_run" | "follow_up";
+  message: string;
+  since: number;
+}
+
 export interface Trigger {
+  health?: Health | null;
   id: string;
   slug: string;
   kind: "trigger";
@@ -184,6 +193,7 @@ export interface NtfySettings {
   login_check: boolean;
   login_remind_h: number;
   notify_inbox: boolean;
+  notify_health: boolean;
 }
 
 /** A stored API key: the key itself never leaves the server. */
@@ -292,6 +302,8 @@ export interface Project {
   position: number;
   /** Paused: schedules, triggers and autostart of its nodes are off. */
   paused: boolean;
+  /** Minutes; the health check warns (never stops) when a run takes longer. Default 10. */
+  max_runtime?: number;
   inbox: InboxConfig;
   inbox_count: number;
   /** Configuration problem (e.g. invalid YAML in .agentsproject, missing folder). */
@@ -299,7 +311,7 @@ export interface Project {
 }
 
 export type ProjectInput = Pick<Project, "name" | "color" | "folder" | "description"> & { create_folder?: boolean };
-export type ProjectUpdate = Partial<Pick<Project, "name" | "color" | "description" | "paused" | "inbox">>;
+export type ProjectUpdate = Partial<Pick<Project, "name" | "color" | "description" | "paused" | "inbox" | "max_runtime">>;
 
 export interface FsListing {
   path: string;

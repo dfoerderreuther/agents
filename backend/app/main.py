@@ -13,7 +13,7 @@ import hmac
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, field_validator
 
-from . import apikeys, assistant, db, files, git, history, inbox, kickstart, notify, store, telemetry, triggers
+from . import apikeys, assistant, db, files, git, health, history, inbox, kickstart, notify, store, telemetry, triggers
 from .auth import require_user, ws_user
 from .config import FS_ROOT
 from .headless import PERMISSION_MODES, build_argv, headless
@@ -52,7 +52,7 @@ async def lifespan(_: FastAPI):
         if node["autostart"] and node["mode"] not in RUNNER_MODES and not store.project_paused(node) and Path(node["home_dir"]).is_dir():
             history.expect(node["id"], "autostart")
             manager.start(node)
-    tasks = [asyncio.create_task(c) for c in (triggers.watch_monitor(), notify.monitor(), inbox.monitor(), _poll_store())]
+    tasks = [asyncio.create_task(c) for c in (triggers.watch_monitor(), notify.monitor(), inbox.monitor(), health.monitor(), _poll_store())]
     yield
     for t in tasks:
         t.cancel()
@@ -93,6 +93,7 @@ def serialize(node: dict) -> dict:
         "next_run": _next_scheduled(node["id"]),
         "last_run": last_runs.get(node["id"]),
         "telemetry": telemetry.for_agent(node["id"]),
+        "health": health.for_node(node["id"]),
     }
 
 
@@ -268,6 +269,7 @@ class ProjectUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=5000)
     paused: bool | None = None
     inbox: InboxConfig | None = None
+    max_runtime: int | None = Field(default=None, ge=1, le=1440)  # minutes: health check warns after this
 
     @field_validator("color")
     @classmethod
@@ -597,6 +599,7 @@ class NtfySettings(BaseModel):
     login_check: bool | None = None
     login_remind_h: float | None = Field(default=None, ge=0.5, le=168)
     notify_inbox: bool | None = None
+    notify_health: bool | None = None
 
 
 def _settings_out() -> dict:
@@ -716,7 +719,7 @@ async def statusline(request: Request):
 
 # --- triggers ------------------------------------------------------------------------
 def _trigger_out(t: dict) -> dict:
-    return t | {"last_fired": triggers.last_fired.get(t["id"]), "next_run": next_run(t["id"])}
+    return t | {"last_fired": triggers.last_fired.get(t["id"]), "next_run": next_run(t["id"]), "health": health.for_node(t["id"])}
 
 
 def _check_trigger(t: dict) -> None:

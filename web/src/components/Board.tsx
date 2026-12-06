@@ -33,6 +33,7 @@ import {
   MinusSquareOutlined,
   PlusSquareOutlined,
   SettingOutlined,
+  WarningFilled,
   ThunderboltFilled,
 } from "@ant-design/icons";
 import { api, type Agent, type BoardGroup, type Project, type Trigger } from "../lib/api";
@@ -96,7 +97,7 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
   const tag = agent.kind === "shell" ? (agent.run === "job" ? "job" : ">_") : agent.mode === "headless" ? "-p" : agent.mode === "openrouter" ? agent.output ?? "text" : null;
   return (
     <div
-      className={`board-node ${status === "busy" ? "busy" : ""}`}
+      className={`board-node ${status === "busy" ? "busy" : ""} ${agent.health ? "health-warn" : ""}`}
       style={{
         width: NODE_W,
         borderColor: selected ? agent.color : `color-mix(in srgb, ${agent.color} ${status === "busy" ? 55 : 22}%, ${C.border})`,
@@ -111,6 +112,11 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
           <span style={{ fontWeight: 600, fontSize: 14, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {agent.name}
           </span>
+          {agent.health && (
+            <Tooltip title={<>Health check: {agent.health.message}</>}>
+              <WarningFilled className="health-icon" />
+            </Tooltip>
+          )}
           {tag && (
             <Tooltip title={agent.kind === "shell" ? `${agent.run === "job" ? "Job" : "Service"}${agent.command ? ` · ${agent.command}` : ""}` : "Headless: runs claude -p per prompt"}>
               <span className="mono" style={{ fontSize: 10, color: C.muted, border: `1px solid ${C.border}`, borderRadius: 4, padding: "0 4px" }}>{tag}</span>
@@ -145,7 +151,7 @@ function TriggerNodeView({ data, selected }: NodeProps<TriggerNode>) {
   const failed = t.last_fired && /^(failed|skipped|invalid)/.test(t.last_fired.result);
   return (
     <div
-      className={`trigger-node ${firing ? "firing" : ""} ${t.enabled ? "" : "disabled"}`}
+      className={`trigger-node ${firing ? "firing" : ""} ${t.enabled ? "" : "disabled"} ${t.health ? "health-warn" : ""}`}
       style={{ width: TRIGGER_W, borderColor: selected ? color : `color-mix(in srgb, ${color} 40%, ${C.border})`, ["--node-color" as string]: color }}
     >
       {t.when === "after" && (<>
@@ -155,7 +161,14 @@ function TriggerNodeView({ data, selected }: NodeProps<TriggerNode>) {
       <Flex align="center" gap={8}>
         <span className="trigger-icon" style={{ color, background: `color-mix(in srgb, ${color} 14%, transparent)` }}><Icon /></span>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t.name}</div>
+          <div style={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {t.health && (
+              <Tooltip title={<>Health check: {t.health.message}</>}>
+                <WarningFilled className="health-icon" style={{ marginRight: 5 }} />
+              </Tooltip>
+            )}
+            {t.name}
+          </div>
           <div className="mono" style={{ fontSize: 10.5, color: C.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {triggerSummary(t)}
           </div>
