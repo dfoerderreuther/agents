@@ -285,6 +285,7 @@ class GroupCreate(BaseModel):
     y: float
     width: float = Field(default=560, ge=120, le=20000)
     height: float = Field(default=360, ge=80, le=20000)
+    description: str | None = Field(default=None, max_length=2000)
 
     @field_validator("color")
     @classmethod
@@ -300,6 +301,7 @@ class GroupUpdate(BaseModel):
     width: float | None = Field(default=None, ge=120, le=20000)
     height: float | None = Field(default=None, ge=80, le=20000)
     collapsed: bool | None = None  # shown as one small card; links attach to it
+    description: str | None = Field(default=None, max_length=2000)  # shown at the top of the group
 
     @field_validator("color")
     @classmethod

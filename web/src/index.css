@@ -373,9 +373,9 @@ body {
   box-shadow: none !important;
 }
 
-/* ---- board groups: dashed frame, coloured label, no fill ---- */
+/* ---- board groups: dashed frame on black, coloured label ---- */
 .react-flow__node.board-box {
-  pointer-events: none !important; /* the empty frame area pans the board and lets edges be clicked */
+  pointer-events: none !important; /* the frame inside (.box-frame) takes the clicks; the label drags the group */
   background: transparent;
 }
 .board-box .box-label,
@@ -388,6 +388,8 @@ body {
   height: 100%;
   border: 1.5px dashed color-mix(in srgb, var(--box-color) 70%, transparent);
   border-radius: 14px;
+  background: #000; /* solid: an open group covers the collapsed groups it overlaps */
+  pointer-events: all; /* and takes the clicks there, so nothing underneath is grabbed by accident */
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .box-frame.drop {
@@ -774,3 +776,34 @@ body {
 /* mini map toggle in the zoom controls */
 .react-flow__controls-button.minimap-toggle svg { fill: currentColor; max-width: 14px; max-height: 14px; }
 .react-flow__controls-button.minimap-toggle.on { color: var(--ant-color-primary, #4c8dff); }
+
+/* group description: the first lines of an open group, a short version on the collapsed card */
+.box-desc {
+  margin: 0;
+  padding: 20px 14px 9px;
+  border-radius: 13px 13px 0 0;
+  background: color-mix(in srgb, var(--box-color) 14%, transparent);
+  color: #c3c8d3;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.box-card-desc {
+  margin: 4px -4px 2px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--box-color) 14%, transparent);
+  color: #aab1bf;
+  font-size: 11.5px;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}

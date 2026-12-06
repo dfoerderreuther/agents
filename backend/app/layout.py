@@ -16,6 +16,7 @@ COMPONENT_GAP = 90
 ORIGIN = (60, 60)
 GRID_COLS = 4
 COLLAPSED = (240, 76)  # a collapsed group on the board (matches the web board)
+COLLAPSED_DESC = (240, 112)  # ... with a description
 CLEAR = 24  # free space kept around groups and between nodes
 
 
@@ -213,7 +214,10 @@ def layout(nodes: list[dict], groups: list[dict], sizes: dict[str, tuple[float, 
     block_size = dict(size)
     rects = []
     for g in groups:
-        w, h = COLLAPSED if g.get("collapsed") else (g.get("width") or 0, g.get("height") or 0)
+        if g.get("collapsed"):  # left collapsed and where it is, like every group
+            w, h = COLLAPSED_DESC if g.get("description") else COLLAPSED
+        else:
+            w, h = g.get("width") or 0, g.get("height") or 0
         block_size[g["id"]] = (w, h)
         rects.append((g.get("x") or 0, g.get("y") or 0, w, h))
 

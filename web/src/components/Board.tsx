@@ -66,6 +66,8 @@ const TRIGGER_W = 190;
 const TRIGGER_COLOR = "#ffb84d";
 const COLLAPSED_W = 240; // keep in step with backend/app/layout.py COLLAPSED
 const COLLAPSED_H = 76;
+const COLLAPSED_DESC_H = 112; // a collapsed card with a description (two lines more)
+const collapsedH = (g: BoardGroup) => (g.description ? COLLAPSED_DESC_H : COLLAPSED_H);
 
 /** Which board scope is shown: every node, or one project. */
 export type BoardScope = { kind: "all" } | { kind: "project"; id: string };
@@ -211,6 +213,11 @@ function BoxNodeView({ id, data, selected }: NodeProps<BoxNode>) {
             <PlusSquareOutlined className="box-card-toggle nodrag" onClick={(e) => { e.stopPropagation(); onToggle(group); }} />
           </Tooltip>
         </Flex>
+        {group.description && (
+          <Tooltip title={<span style={{ whiteSpace: "pre-wrap" }}>{group.description}</span>} mouseEnterDelay={0.5}>
+            <div className="box-card-desc">{group.description}</div>
+          </Tooltip>
+        )}
         <Flex align="center" gap={6} className="box-card-meta">
           <span className="box-card-dots">
             {members.colors.slice(0, 8).map((c, i) => <i key={i} style={{ background: c }} />)}
@@ -238,6 +245,11 @@ function BoxNodeView({ id, data, selected }: NodeProps<BoxNode>) {
         className={`box-frame ${dropTarget ? "drop" : ""}`}
         style={{ ["--box-color" as string]: group.color }}
       >
+        {group.description && (
+          <Tooltip title={<span style={{ whiteSpace: "pre-wrap" }}>{group.description}</span>} mouseEnterDelay={0.6} placement="topLeft">
+            <div className="box-desc">{group.description}</div>
+          </Tooltip>
+        )}
         <div className="box-label" style={{ background: group.color }} onDoubleClick={() => onEdit(group)}>
           <span>{group.name}</span>
           <Tooltip title="Collapse group">
@@ -319,12 +331,13 @@ function GroupDialog({ group, onClose, onSaved, onDeleted }: {
 }) {
   const [name, setName] = useState(group.name);
   const [color, setColor] = useState(group.color);
+  const [description, setDescription] = useState(group.description ?? "");
   const [saving, setSaving] = useState(false);
   async function save() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      await api.updateGroup(group.id, { name: name.trim(), color });
+      await api.updateGroup(group.id, { name: name.trim(), color, description: description.trim() });
       onSaved();
     } finally {
       setSaving(false);
@@ -360,6 +373,15 @@ function GroupDialog({ group, onClose, onSaved, onDeleted }: {
       <Form layout="vertical" requiredMark={false} style={{ marginTop: 16 }} onFinish={save}>
         <Form.Item label="Name">
           <Input autoFocus maxLength={60} value={name} onChange={(e) => setName(e.target.value)} onPressEnter={save} />
+        </Form.Item>
+        <Form.Item label="Description" extra="Optional. Shown at the top of the group; shortened when it is collapsed.">
+          <Input.TextArea
+            maxLength={2000}
+            autoSize={{ minRows: 2, maxRows: 8 }}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="What these nodes do together"
+          />
         </Form.Item>
         <Form.Item label="Color" style={{ marginBottom: 0 }}>
           <Flex gap={8} wrap>
@@ -520,10 +542,10 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
           type: "box",
           position: keep ? old.position : { x: g.x, y: g.y },
           width: g.collapsed ? COLLAPSED_W : keep ? old.width ?? g.width : g.width,
-          height: g.collapsed ? COLLAPSED_H : keep ? old.height ?? g.height : g.height,
+          height: g.collapsed ? collapsedH(g) : keep ? old.height ?? g.height : g.height,
           dragHandle: g.collapsed ? undefined : ".box-label",
           className: g.collapsed ? "board-box collapsed" : "board-box",
-          zIndex: g.collapsed ? 10 : 0,
+          zIndex: g.collapsed ? 10 : 20, // an open group lies on top of the collapsed ones next to it
           data: { group: g, dropTarget: old?.type === "box" ? old.data.dropTarget : false, members: membersOf(g.id), onToggle: toggleGroup, onEdit: setEditingGroup, onResized },
         };
       });
@@ -564,14 +586,14 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
           position,
           parentId: parent ?? undefined,
           hidden: !!parent && collapsedIds.has(parent),
-          zIndex: 10, // same layer whether grouped or not; frames stay below
+          zIndex: 30, // same layer whether grouped or not; groups stay below
           data: { agent: a, project: projectById.get(a.project_id), fsRoot, showProject, scheduled: scheduled.get(a.id) ?? null },
         } as AgentNode;
       });
       const triggerNodes: TriggerNode[] = visibleTriggers.map((t) => {
         const { old, parent, position } = place(t);
         const firing = !!t.last_fired && t.last_fired.result === "queued";
-        return { ...old, id: t.id, type: "trigger", position, parentId: parent ?? undefined, hidden: !!parent && collapsedIds.has(parent), zIndex: 10, data: { trigger: t, firing } } as TriggerNode;
+        return { ...old, id: t.id, type: "trigger", position, parentId: parent ?? undefined, hidden: !!parent && collapsedIds.has(parent), zIndex: 30, data: { trigger: t, firing } } as TriggerNode;
       });
       return [...boxNodes, ...agentNodes, ...triggerNodes]; // parents must precede children
     });
@@ -592,7 +614,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     const m = new Map<string, { x: number; y: number; w: number; h: number }>();
     for (const n of nodes) {
       if (n.type === "box") {
-        if (n.data.group.collapsed) m.set(n.id, { x: n.position.x, y: n.position.y, w: COLLAPSED_W, h: COLLAPSED_H });
+        if (n.data.group.collapsed) m.set(n.id, { x: n.position.x, y: n.position.y, w: COLLAPSED_W, h: collapsedH(n.data.group) });
         continue;
       }
       const p = n.parentId ? byId.get(n.parentId) : undefined;
@@ -722,21 +744,56 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     [boxUnder, absoluteOf, setNodes, savePosition, onChanged],
   );
 
+  /** The free place nearest to (x, y) for a w x h box: nothing on the board under it (with a margin).
+   *  Searches rings of candidate positions around the wanted one. */
+  function freeSpot(x: number, y: number, w: number, h: number): { x: number; y: number } {
+    const GAP = 32;
+    const taken = rf
+      .getNodes()
+      .filter((n) => !n.parentId && !n.hidden)
+      .map((n) => ({ x: n.position.x, y: n.position.y, w: n.measured?.width ?? n.width ?? 240, h: n.measured?.height ?? n.height ?? 100 }));
+    const free = (px: number, py: number) =>
+      taken.every((r) => px + w + GAP <= r.x || r.x + r.w + GAP <= px || py + h + GAP <= r.y || r.y + r.h + GAP <= py);
+    if (free(x, y)) return { x, y };
+    const step = 60;
+    for (let ring = 1; ring <= 60; ring++) {
+      const options: { x: number; y: number; d: number }[] = [];
+      for (let i = -ring; i <= ring; i++) {
+        for (const [dx, dy] of [[i, -ring], [i, ring], [-ring, i], [ring, i]]) {
+          options.push({ x: x + dx * step, y: y + dy * step, d: Math.hypot(dx, dy) });
+        }
+      }
+      options.sort((a, b) => a.d - b.d);
+      const hit = options.find((o) => free(o.x, o.y));
+      if (hit) return { x: hit.x, y: hit.y };
+    }
+    // a very full board: below everything
+    return { x, y: Math.max(...taken.map((r) => r.y + r.h)) + GAP };
+  }
+
   async function addGroup() {
     if (scope.kind !== "project") return;
     const rect = wrapRef.current!.getBoundingClientRect();
     const c = rf.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
     const color = SWATCHES[(groups.length + 3) % SWATCHES.length];
+    const W = 560, H = 360;
+    const spot = freeSpot(c.x - W / 2, c.y - H / 2, W, H);
     const g = await api.createGroup({
       name: `Group ${groups.length + 1}`,
       color,
       project_id: scope.id,
-      x: Math.round(c.x - 280),
-      y: Math.round(c.y - 180),
-      width: 560,
-      height: 360,
+      x: Math.round(spot.x),
+      y: Math.round(spot.y),
+      width: W,
+      height: H,
     });
     onChanged();
+    // bring it into view when the free spot is off screen
+    const tl = rf.flowToScreenPosition(spot);
+    const br = rf.flowToScreenPosition({ x: spot.x + W, y: spot.y + H });
+    if (tl.x < rect.left || tl.y < rect.top || br.x > rect.right || br.y > rect.bottom) {
+      rf.setCenter(spot.x + W / 2, spot.y + H / 2, { zoom: rf.getZoom(), duration: 300 });
+    }
     setEditingGroup(g);
   }
 

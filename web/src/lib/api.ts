@@ -265,6 +265,8 @@ export interface BoardGroup {
   height: number;
   /** Shown as one small card; its members are hidden and links attach to the card. */
   collapsed?: boolean;
+  /** Optional; shown at the top of the group (shortened on the collapsed card). */
+  description?: string;
 }
 
 export type TriggerInput = Pick<Trigger, "name" | "when" | "source_id" | "target_ids" | "pattern" | "cron" | "prompt" | "enabled"> & {

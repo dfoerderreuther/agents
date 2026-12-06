@@ -281,9 +281,15 @@ claude mcp add agents -e PYTHONPATH=$PWD/backend -- $PWD/backend/.venv/bin/pytho
 ### Collapsing groups
 
 The **−** in a group's label collapses it into one card (name, number of nodes and triggers, how many are
-working); **+** or a double click opens it again. Links to and from its members attach to the card, and
-nodes to the right of (or below) the group move along, so the board keeps its spacing either way. Auto
-layout keeps nodes clear of the card. Stored as `collapsed: true` on the group in `board.yaml`.
+working); **+** or a double click opens it again. Links to and from its members attach to the card.
+Nothing around the group moves: an open group has a black background and lies on top of the collapsed
+groups it overlaps. So rarely used groups can sit collapsed side by side and be opened one at a time.
+Auto layout never opens, closes or moves a group, and keeps other nodes clear of it. Stored as
+`collapsed: true` on the group in `board.yaml`.
+
+A group can have a **description** (group settings, the gear in its label). It shows in the first lines
+of the open group on a tint of the group's colour, and shortened to two lines on the collapsed card;
+hover for the full text.
 
 ### Auto layout
 
