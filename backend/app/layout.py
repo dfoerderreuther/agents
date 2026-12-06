@@ -2,8 +2,8 @@
 
 Layered layout (left to right along the trigger flow): longest-path layers with cycles broken,
 barycenter ordering to reduce crossings, rows aligned with their predecessors so chains read
-as straight lines. Nodes stay in their groups: each group is laid out on its own, sized to fit,
-and then placed as one block in the board's layout. Unconnected nodes go in a grid below.
+as straight lines. Groups are fixed (position, size, members): only nodes outside groups move,
+and none is placed on a group. Unconnected nodes go in a grid below.
 """
 
 from collections import defaultdict
@@ -12,12 +12,11 @@ AGENT = (236, 118)  # default sizes when the board hasn't measured a node
 TRIGGER = (190, 78)
 COL_GAP = 80
 ROW_GAP = 36
-GROUP_PAD = 28
-GROUP_HEAD = 48  # room for the group's label
 COMPONENT_GAP = 90
 ORIGIN = (60, 60)
 GRID_COLS = 4
 COLLAPSED = (240, 76)  # a collapsed group on the board (matches the web board)
+CLEAR = 24  # free space kept around groups and between nodes
 
 
 def _layers(ids: list[str], edges: list[tuple[str, str]]) -> dict[str, int]:
@@ -173,9 +172,31 @@ def arrange(ids: list[str], edges: list[tuple[str, str]], size: dict[str, tuple[
     return pos
 
 
-def layout(nodes: list[dict], groups: list[dict], sizes: dict[str, tuple[float, float]] | None = None) -> tuple[dict, dict]:
-    """nodes: {id, kind, group_id, source_id, target_ids}; groups: {id}.
-    Returns ({node id: (x, y)} relative to its group if grouped, {group id: (x, y, w, h)})."""
+def _place_clear(pos: dict[str, tuple[float, float]], size: dict[str, tuple[float, float]],
+                 fixed: list[tuple[float, float, float, float]]) -> dict[str, tuple[float, float]]:
+    """Move nodes down until none overlaps a fixed rectangle (x, y, w, h) or another node.
+    Nodes keep their column (x); order is left to right, top to bottom."""
+    placed = list(fixed)
+    out: dict[str, tuple[float, float]] = {}
+    for i in sorted(pos, key=lambda i: (pos[i][0], pos[i][1])):
+        x, y = pos[i]
+        w, h = size[i]
+        moved = True
+        while moved:
+            moved = False
+            for ox, oy, ow, oh in placed:
+                if x < ox + ow + CLEAR and ox < x + w + CLEAR and y < oy + oh + CLEAR and oy < y + h + CLEAR:
+                    y = oy + oh + ROW_GAP
+                    moved = True
+        out[i] = (round(x), round(y))
+        placed.append((x, y, w, h))
+    return out
+
+
+def layout(nodes: list[dict], groups: list[dict], sizes: dict[str, tuple[float, float]] | None = None) -> dict:
+    """nodes: {id, kind, group_id, source_id, target_ids}; groups: {id, x, y, width, height, collapsed}.
+    Groups are left as they are (position, size and their members): only nodes outside groups are
+    arranged, along the triggers, and kept clear of every group. Returns {node id: (x, y)}."""
     sizes = sizes or {}
     gids = {g["id"] for g in groups}
     size = {n["id"]: tuple(sizes.get(n["id"]) or (TRIGGER if n["kind"] == "trigger" else AGENT)) for n in nodes}
@@ -187,33 +208,29 @@ def layout(nodes: list[dict], groups: list[dict], sizes: dict[str, tuple[float, 
             edges += [(n["id"], t) for t in n.get("target_ids") or [] if t in size]
     member = {n["id"]: n["group_id"] for n in nodes if n.get("group_id") in gids}
 
-    node_pos: dict[str, tuple[float, float]] = {}
-    group_box: dict[str, tuple[float, float, float, float]] = {}
-    block_size = dict(size)  # top level: ungrouped nodes and groups as blocks
-    expanded: dict[str, tuple[float, float]] = {}  # a group's size when open (kept while collapsed)
+    # groups take part in the ordering as blocks of their real size (so flows into and out of a group
+    # keep their direction), but only the loose nodes' positions are used
+    block_size = dict(size)
+    rects = []
     for g in groups:
-        ms = [n["id"] for n in nodes if member.get(n["id"]) == g["id"]]
-        if not ms:
-            continue
-        mset = set(ms)
-        local = arrange(ms, [(a, b) for a, b in edges if a in mset and b in mset], size)
-        w, h = _bbox(local, size)
-        for i, (x, y) in local.items():
-            node_pos[i] = (round(x + GROUP_PAD), round(y + GROUP_HEAD))
-        expanded[g["id"]] = (w + 2 * GROUP_PAD, h + GROUP_HEAD + GROUP_PAD)
-        block_size[g["id"]] = COLLAPSED if g.get("collapsed") else expanded[g["id"]]
+        w, h = COLLAPSED if g.get("collapsed") else (g.get("width") or 0, g.get("height") or 0)
+        block_size[g["id"]] = (w, h)
+        rects.append((g.get("x") or 0, g.get("y") or 0, w, h))
 
     def block(i: str) -> str:
         return member.get(i, i)
 
-    top_ids = [n["id"] for n in nodes if n["id"] not in member] + [g["id"] for g in groups if g["id"] in block_size]
+    loose = [n["id"] for n in nodes if n["id"] not in member]
+    top_ids = loose + [g["id"] for g in groups]
     top_edges = list(dict.fromkeys((block(a), block(b)) for a, b in edges if block(a) != block(b)))
     top = arrange(top_ids, top_edges, block_size)
-    for i, (x, y) in top.items():
-        x, y = round(x + ORIGIN[0]), round(y + ORIGIN[1])
-        if i in gids:
-            w, h = expanded[i]
-            group_box[i] = (x, y, round(w), round(h))
-        else:
-            node_pos[i] = (x, y)
-    return node_pos, group_box
+    # line the layout up with the group most connected to the rest, so the flow leads into and out of
+    # it where it really is; without groups, start top left
+    dx, dy = ORIGIN
+    linked = [g for g in groups if any(g["id"] in e for e in top_edges)]
+    if linked:
+        anchor = max(linked, key=lambda g: sum(g["id"] in e for e in top_edges))
+        dx = (anchor.get("x") or 0) - top[anchor["id"]][0]
+        dy = (anchor.get("y") or 0) - top[anchor["id"]][1]
+    want = {i: (top[i][0] + dx, top[i][1] + dy) for i in loose}
+    return _place_clear(want, size, rects)

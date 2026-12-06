@@ -283,13 +283,14 @@ claude mcp add agents -e PYTHONPATH=$PWD/backend -- $PWD/backend/.venv/bin/pytho
 The **−** in a group's label collapses it into one card (name, number of nodes and triggers, how many are
 working); **+** or a double click opens it again. Links to and from its members attach to the card, and
 nodes to the right of (or below) the group move along, so the board keeps its spacing either way. Auto
-layout treats a collapsed group as its card. Stored as `collapsed: true` on the group in `board.yaml`.
+layout keeps nodes clear of the card. Stored as `collapsed: true` on the group in `board.yaml`.
 
 ### Auto layout
 
-**Auto layout** (top left of the board) arranges a project's board left to right along the triggers:
-chains in straight rows, branches side by side, separate flows stacked, unconnected nodes in a grid below.
-Nodes stay in their groups; each group is laid out on its own and resized to fit. The assistant calls
+**Auto layout** (top left of the board) arranges the nodes outside groups left to right along the
+triggers: chains in straight rows, branches side by side, separate flows stacked, unconnected nodes in a
+grid below. Groups are left exactly as they are (position, size, members); the layout is lined up with
+them so flows lead into and out of a group, and no node is placed on one. The assistant calls
 the same thing (MCP tool `auto_layout`) after it adds or connects nodes. Code: `backend/app/layout.py`.
 
 ### Project kick start

@@ -810,7 +810,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
           <Panel position="top-left">
             <Flex gap={6}>
               <Button size="small" icon={<BorderOutlined />} onClick={addGroup}>Group</Button>
-              <Tooltip title="Arrange the board along the triggers; nodes stay in their groups">
+              <Tooltip title="Arrange the nodes outside groups along the triggers; groups stay as they are">
                 <Button size="small" icon={<ApartmentOutlined />} loading={arranging} onClick={autoLayout}>Auto layout</Button>
               </Tooltip>
             </Flex>

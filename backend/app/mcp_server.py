@@ -422,11 +422,12 @@ async def fire_trigger(trigger: str, project: str | None = None) -> str:
 
 @server.tool()
 async def auto_layout(project: str) -> str:
-    """Arrange the project's board neatly: left to right along the triggers, nodes stay in their groups and
-    groups are resized to fit. Call it once after adding, connecting or removing nodes and triggers."""
+    """Arrange the project's board neatly: nodes outside groups go left to right along the triggers and are
+    kept clear of groups; groups (position, size, members) are left as they are. Call it once after adding,
+    connecting or removing nodes and triggers."""
     p = await _project(project)
     r = await _call("POST", f"/api/projects/{p['id']}/layout", {})
-    return f"Arranged {r['nodes']} nodes" + (f" in {r['groups']} groups" if r["groups"] else "")
+    return f"Arranged {r['nodes']} nodes outside groups"
 
 
 @server.tool()
