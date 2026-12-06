@@ -291,6 +291,12 @@ A group can have a **description** (group settings, the gear in its label). It s
 of the open group on a tint of the group's colour, and shortened to two lines on the collapsed card;
 hover for the full text.
 
+### Grid
+
+The **#** button in the board's zoom controls shows a dot grid (20 px). While it is on, nodes and groups
+snap to it when dragged, and a group's edges land on it when it is resized; new groups start on it.
+Off: free placement, no dots. The setting (like the mini map's, the compass button) is kept per browser.
+
 ### Auto layout
 
 **Auto layout** (top left of the board) arranges the nodes outside groups left to right along the

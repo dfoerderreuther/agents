@@ -27,6 +27,7 @@ import { App, Button, Flex, Form, Input, Modal, Popconfirm, Progress, Tooltip } 
 import {
   ApartmentOutlined,
   CompassOutlined,
+  NumberOutlined,
   BorderOutlined,
   ClockCircleFilled,
   DeleteOutlined,
@@ -66,6 +67,7 @@ const TRIGGER_W = 190;
 const TRIGGER_COLOR = "#ffb84d";
 const COLLAPSED_W = 240; // keep in step with backend/app/layout.py COLLAPSED
 const COLLAPSED_H = 76;
+const GRID = 20; // board grid: dots, and the step nodes and groups snap to while it is on
 const COLLAPSED_DESC_H = 112; // a collapsed card with a description (two lines more)
 const collapsedH = (g: BoardGroup) => (g.description ? COLLAPSED_DESC_H : COLLAPSED_H);
 
@@ -424,6 +426,14 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
   const [nodes, setNodes, onNodesChange] = useNodesState<BoardNode>([]);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [miniMap, setMiniMap] = useState(() => localStorage.getItem("agents.minimap") !== "off");
+  const [grid, setGrid] = useState(() => localStorage.getItem("agents.grid") !== "off");
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
+  const toggleGrid = () =>
+    setGrid((on) => {
+      localStorage.setItem("agents.grid", on ? "off" : "on");
+      return !on;
+    });
   const toggleMiniMap = () =>
     setMiniMap((on) => {
       localStorage.setItem("agents.minimap", on ? "off" : "on");
@@ -502,13 +512,19 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
 
   const onResized = useCallback(
     (id: string, r: { x: number; y: number; width: number; height: number }) => {
-      api.updateGroup(id, { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }).catch(() => {});
+      // with the grid on, the frame's edges land on it (an older, off-grid size included)
+      const snap = (v: number) => (gridRef.current ? Math.round(v / GRID) * GRID : Math.round(v));
+      const g = { x: snap(r.x), y: snap(r.y), width: Math.max(snap(r.width), 200), height: Math.max(snap(r.height), 120) };
+      if (gridRef.current) {
+        setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, position: { x: g.x, y: g.y }, width: g.width, height: g.height } : n)));
+      }
+      api.updateGroup(id, g).catch(() => {});
       // resizing from the top/left edge shifts the members' relative positions
       for (const n of rf.getNodes()) {
         if (n.parentId === id) savePosition(n.id, { board_x: Math.round(n.position.x), board_y: Math.round(n.position.y) });
       }
     },
-    [rf, savePosition],
+    [rf, savePosition, setNodes],
   );
 
   const links = useMemo(() => {
@@ -777,7 +793,8 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     const c = rf.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
     const color = SWATCHES[(groups.length + 3) % SWATCHES.length];
     const W = 560, H = 360;
-    const spot = freeSpot(c.x - W / 2, c.y - H / 2, W, H);
+    let spot = freeSpot(c.x - W / 2, c.y - H / 2, W, H);
+    if (grid) spot = { x: Math.round(spot.x / GRID) * GRID, y: Math.round(spot.y / GRID) * GRID };
     const g = await api.createGroup({
       name: `Group ${groups.length + 1}`,
       color,
@@ -864,6 +881,8 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        snapToGrid={grid}
+        snapGrid={[GRID, GRID]}
         onNodesChange={onNodesChange}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
@@ -883,7 +902,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
         nodeDragThreshold={4}
         deleteKeyCode={null}
       >
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#2a3040" />
+        {grid && <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.5} color="#3a4256" />}
         {scope.kind === "project" && (
           <Panel position="top-left">
             <Flex gap={6}>
@@ -902,6 +921,14 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
             className={miniMap ? "minimap-toggle on" : "minimap-toggle"}
           >
             <CompassOutlined />
+          </ControlButton>
+          <ControlButton
+            onClick={toggleGrid}
+            title={grid ? "Hide grid (nodes and groups snap to it)" : "Show grid and snap to it"}
+            aria-pressed={grid}
+            className={grid ? "minimap-toggle on" : "minimap-toggle"}
+          >
+            <NumberOutlined />
           </ControlButton>
         </Controls>
         {miniMap && <MiniMap
