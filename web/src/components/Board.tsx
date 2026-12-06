@@ -3,6 +3,7 @@ import {
   Background,
   BackgroundVariant,
   BaseEdge,
+  ControlButton,
   Controls,
   Handle,
   MarkerType,
@@ -25,6 +26,7 @@ import "@xyflow/react/dist/style.css";
 import { App, Button, Flex, Form, Input, Modal, Popconfirm, Progress, Tooltip } from "antd";
 import {
   ApartmentOutlined,
+  CompassOutlined,
   BorderOutlined,
   ClockCircleFilled,
   DeleteOutlined,
@@ -399,6 +401,12 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
   const wrapRef = useRef<HTMLDivElement>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<BoardNode>([]);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [miniMap, setMiniMap] = useState(() => localStorage.getItem("agents.minimap") !== "off");
+  const toggleMiniMap = () =>
+    setMiniMap((on) => {
+      localStorage.setItem("agents.minimap", on ? "off" : "on");
+      return !on;
+    });
   const [editingGroup, setEditingGroup] = useState<BoardGroup | null>(null);
   const [arranging, setArranging] = useState(false);
   async function autoLayout() {
@@ -829,8 +837,17 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
             </Flex>
           </Panel>
         )}
-        <Controls showInteractive={false} />
-        <MiniMap
+        <Controls showInteractive={false}>
+          <ControlButton
+            onClick={toggleMiniMap}
+            title={miniMap ? "Hide mini map" : "Show mini map"}
+            aria-pressed={miniMap}
+            className={miniMap ? "minimap-toggle on" : "minimap-toggle"}
+          >
+            <CompassOutlined />
+          </ControlButton>
+        </Controls>
+        {miniMap && <MiniMap
           pannable
           zoomable
           nodeColor={(n) =>
@@ -840,7 +857,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
           nodeStrokeWidth={3}
           maskColor="rgba(11,13,17,0.7)"
           style={{ background: C.panel }}
-        />
+        />}
       </ReactFlow>
       {editingGroup && (
         <GroupDialog

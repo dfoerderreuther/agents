@@ -101,6 +101,13 @@ async def _check_triggers(now: float) -> None:
         if not t["enabled"]:
             issues.pop(t["id"], None)
             continue
+        from .triggers import scan_problems
+        if project and t["id"] in scan_problems:
+            await _raise(t, project, "watch", "scan", scan_problems[t["id"]], now,
+                         f'Trigger "{t["name"]}" in project "{project["name"]}" can miss file changes: its scan is incomplete.')
+            continue
+        if issues.get(t["id"], {}).get("kind") == "watch":
+            issues.pop(t["id"], None)
         if not lf or not project:
             continue
         key = f"fire:{lf['at']:.0f}"

@@ -64,24 +64,67 @@ def _spawn(coro) -> None:
     task.add_done_callback(_tasks.discard)
 
 
-def _changed_files(root: Path, since: float) -> list[tuple[str, float]]:
+scan_problems: dict[str, str] = {}  # trigger id -> why its file scan is incomplete (health check shows it)
+
+
+def scan_dirs(pattern: str | None) -> list[str]:
+    """The folder a pattern can match in, relative to the root: "inbox/approved/*.md" -> "inbox/approved".
+    "" (the whole root) when the pattern has no folder part ("*.md" matches at any depth)."""
+    if not pattern or "/" not in pattern:
+        return [""]
+    fixed = []
+    for part in pattern.split("/")[:-1]:
+        if any(c in part for c in "*?["):
+            break
+        fixed.append(part)
+    return ["/".join(fixed)]
+
+
+def _changed_files(root: Path, since: float, sub: str = "") -> tuple[list[tuple[str, float]], bool]:
+    """Files under root/sub changed after `since`: ([(path relative to root, time)], complete).
+    The time is the newer of mtime and ctime: a file moved in (mv, the inbox actions) keeps its
+    mtime, but the move updates its ctime."""
     out: list[tuple[str, float]] = []
     count = 0
-    for dirpath, dirnames, filenames in os.walk(root):
+    start = root / sub if sub else root
+    for dirpath, dirnames, filenames in os.walk(start):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS]
         for name in filenames:
             count += 1
             if count > MAX_FILES_SCANNED:
-                log.warning("scan of %s stopped after %d files", root, MAX_FILES_SCANNED)
-                return out
+                log.warning("scan of %s stopped after %d files", start, MAX_FILES_SCANNED)
+                return sorted(out, key=lambda x: x[1]), False
             full = os.path.join(dirpath, name)
             try:
-                mtime = os.stat(full).st_mtime
+                st = os.stat(full)
             except OSError:
                 continue
-            if mtime > since:
-                out.append((os.path.relpath(full, root), mtime))
-    return sorted(out, key=lambda x: x[1])
+            changed = max(st.st_mtime, st.st_ctime)
+            if changed > since:
+                out.append((os.path.relpath(full, root), changed))
+    return sorted(out, key=lambda x: x[1]), True
+
+
+def _scan_for(triggers: list[dict], root: Path, since: float) -> dict[str, list[tuple[str, float]]]:
+    """Changed files per trigger, walking only the folders the triggers' patterns can match in."""
+    cache: dict[str, tuple[list, bool]] = {}
+    out = {}
+    for t in triggers:
+        files: list = []
+        complete = True
+        for sub in scan_dirs(t.get("pattern")):
+            if sub not in cache:
+                cache[sub] = _changed_files(root, since, sub)
+            files += cache[sub][0]
+            complete = complete and cache[sub][1]
+        out[t["id"]] = files
+        if complete:
+            scan_problems.pop(t["id"], None)
+        else:
+            where = f"{root.name}/{scan_dirs(t.get('pattern'))[0]}".rstrip("/")
+            scan_problems[t["id"]] = (f"file scan of {where} stops after {MAX_FILES_SCANNED} files, so changes can be missed: "
+                                      "give the pattern a folder (like inbox/approved/*.md)")
+    return out
 
 
 def matches(rel: str, pattern: str) -> bool:
@@ -216,7 +259,8 @@ def newest_file(project_id: str, when: str, source_id: str | None, pattern: str)
         root = Path(project.get("folder") or ".") / project.get("inbox", {}).get("folder", "inbox/open")
     else:
         root = Path(project.get("folder") or ".")
-    hits = [rel for rel, _ in _changed_files(root, 0) if matches(rel, pattern)]
+    sub = scan_dirs(pattern)[0] if when != "inbox" else ""
+    hits = [rel for rel, _ in _changed_files(root, 0, sub)[0] if matches(rel, pattern)]
     return root / hits[-1] if hits else None
 
 
@@ -262,7 +306,9 @@ async def on_turn_end(node_id: str, exit_code: int | None = None) -> None:
         log.warning("triggers after %s skipped: chain depth %d", source["name"], depth)
         return
     root = Path(source["home_dir"])
-    changed = await asyncio.to_thread(_changed_files, root, since - 1.0)
+    with_pattern = [t for t in triggers if t["pattern"]]
+    per_trigger = await asyncio.to_thread(_scan_for, with_pattern, root, since - 1.0)
+    changed = (await asyncio.to_thread(_changed_files, root, since - 1.0))[0] if len(with_pattern) < len(triggers) else []
     base = {"source": source["name"], "folder": str(root)}
     if exit_code is not None:
         base["exit_code"] = str(exit_code)
@@ -274,7 +320,7 @@ async def on_turn_end(node_id: str, exit_code: int | None = None) -> None:
             fire(t, base | {"files": "\n".join(files) or "(none)"}, None, depth + 1, now)
             continue
         seen = _seen.setdefault(t["id"], {})
-        matched = [(rel, m) for rel, m in changed if matches(rel, t["pattern"]) and seen.get(rel) != m]
+        matched = [(rel, m) for rel, m in per_trigger[t["id"]] if matches(rel, t["pattern"]) and seen.get(rel) != m]
         for rel, mtime in matched[:MAX_FIRES_PER_PASS]:
             seen[rel] = mtime
             f = root / rel
@@ -304,10 +350,10 @@ async def watch_monitor() -> None:
             if since is None:
                 continue  # first pass: baseline only, existing files don't fire
             root = Path(project["folder"])
-            changed = await asyncio.to_thread(_changed_files, root, since - 1.0)
+            per_trigger = await asyncio.to_thread(_scan_for, ts, root, since - 1.0)
             for t in ts:
                 seen = _seen.setdefault(t["id"], {})
-                hits = [(rel, m) for rel, m in changed if matches(rel, t["pattern"]) and seen.get(rel) != m]
+                hits = [(rel, m) for rel, m in per_trigger[t["id"]] if matches(rel, t["pattern"]) and seen.get(rel) != m]
                 for rel, mtime in hits[:MAX_FIRES_PER_PASS]:
                     seen[rel] = mtime
                     f = root / rel

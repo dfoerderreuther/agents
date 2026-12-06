@@ -376,6 +376,7 @@ aspect_ratio: "16:9"   # optional; also resolution, duration (video), api_key
 The backend checks node activity every 15 seconds. It only warns and never stops anything.
 
 - **Long run:** a node's current run takes longer than the project's limit, which is 10 minutes by default. Set the limit in the project dialog under *Health check*, or as `max_runtime` (in minutes) in `project.yaml`. Shell services are not checked, because they are meant to keep running.
+- **Incomplete file scan:** a watch or after trigger whose pattern has no folder (like `*.md`) scans the whole project. The scan stops after 20,000 files, so in a big project changes can be missed. Give the pattern a folder, like `inbox/approved/*.md`, and only that folder is scanned.
 - **Follow-up not executed:** a trigger fired but its target didn't start. This covers a skipped trigger (loop guard, rate limit, no target), a target that refused the prompt, and a prompt still waiting in the target's queue after the limit. When a project is paused, triggers stopping is expected and is not flagged.
 
 Each issue does three things, once:

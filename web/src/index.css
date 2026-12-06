@@ -770,3 +770,7 @@ body {
   border-color: #ffb84d !important;
   box-shadow: 0 0 0 3px color-mix(in srgb, #ffb84d 22%, transparent);
 }
+
+/* mini map toggle in the zoom controls */
+.react-flow__controls-button.minimap-toggle svg { fill: currentColor; max-width: 14px; max-height: 14px; }
+.react-flow__controls-button.minimap-toggle.on { color: var(--ant-color-primary, #4c8dff); }
