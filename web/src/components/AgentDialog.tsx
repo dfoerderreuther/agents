@@ -56,7 +56,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
     keep_conversation: agent?.keep_conversation ?? true,
     model: agent?.model ?? null,
     notify_input: agent?.notify_input ?? "auto",
-    ...(!isShell && !isOpenRouter ? { system: agent?.system ?? "", greet: agent?.greet ?? false } : {}),
+    ...(!isShell && !isOpenRouter ? { system: agent?.system ?? "", greet: agent?.greet ?? false, show_tab: agent?.show_tab ?? false } : {}),
     ...(isOpenRouter ? {
       output: agent?.output ?? "text",
       system: agent?.system ?? "",
@@ -413,6 +413,17 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
         </Typography.Paragraph>
 
 </>);
+  const tabPart = (
+    <Flex align="center" gap={12} style={{ marginBottom: 20 }}>
+      <Switch size="small" checked={!!form.show_tab} onChange={(v) => set("show_tab", v)} />
+      <span>
+        Show as a tab next to Inbox
+        <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+          For agents people talk to, e.g. a change request interviewer: one click from the project, no need to find it on the board.
+        </Typography.Text>
+      </span>
+    </Flex>
+  );
   const errorPart = error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />;
   // Claude agents: three tabs in a wide dialog; shells and OpenRouter agents: one page
   const tabbed = !shell && !isOpenRouter;
@@ -423,7 +434,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           items={[
             { key: "general", label: "General", children: <div className="agent-tab agent-general">{generalPart}{modelPart}</div> },
             { key: "instructions", label: "Instructions", children: <div className="agent-tab agent-instructions">{instructionsPart}</div> },
-            { key: "behaviour", label: "Behaviour", children: <div className="agent-tab">{commandPart}{notifyPart}{runPart}{footPart}</div> },
+            { key: "behaviour", label: "Behaviour", children: <div className="agent-tab">{tabPart}{commandPart}{notifyPart}{runPart}{footPart}</div> },
           ]}
         />
         {errorPart}

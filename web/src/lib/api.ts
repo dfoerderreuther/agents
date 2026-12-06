@@ -83,6 +83,8 @@ export interface Agent {
   system?: string;
   /** Terminal Claude agent with an intro: it opens the conversation when the session starts. */
   greet?: boolean;
+  /** Claude agent: its own project tab next to Inbox (an input point, e.g. a change-request interviewer). */
+  show_tab?: boolean;
   output_folder?: string;
   api_key?: string | null;
   aspect_ratio?: string | null;
@@ -278,7 +280,7 @@ export type AgentInput = Pick<
   Agent,
   "name" | "color" | "home_dir" | "command" | "autostart" | "prompt" | "run" | "project_id"
   | "mode" | "permission_mode" | "allowed_tools" | "keep_conversation" | "model" | "notify_input"
-  | "output" | "system" | "greet" | "output_folder" | "api_key" | "aspect_ratio" | "resolution" | "duration"
+  | "output" | "system" | "greet" | "show_tab" | "output_folder" | "api_key" | "aspect_ratio" | "resolution" | "duration"
 > & { create_home?: boolean; board_x?: number; board_y?: number };
 
 export interface Project {

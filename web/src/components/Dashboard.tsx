@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Avatar, Badge, Button, Dropdown, Empty, Flex, Layout, Menu, Popconfirm, Segmented, Tabs, Tag, Tooltip, Typography, type MenuProps } from "antd";
 import {
+  CommentOutlined,
   AppstoreOutlined,
   ApartmentOutlined,
   BarsOutlined,
@@ -50,7 +51,8 @@ interface Props {
 
 /** "all" | project id. Mirrored in the URL hash: #p/<id>[/inbox|/files]. */
 type View = string;
-type Tab = "inbox" | "config" | "files" | "history" | "settings";
+/** agent-<id>: a Claude agent shown as its own tab (show_tab). */
+type Tab = "inbox" | "config" | "files" | "history" | "settings" | `agent-${string}`;
 
 /** #settings/<section>: the settings page (null when not shown). */
 function readSettings(): SettingsSection | null {
@@ -62,7 +64,8 @@ function readHash(): { view: View; tab: Tab } {
   const h = decodeURIComponent(window.location.hash.slice(1));
   if (!h.startsWith("p/")) return { view: "all", tab: "config" };
   const [id, tab] = h.slice(2).split("/");
-  return { view: id, tab: tab === "inbox" || tab === "files" || tab === "history" || tab === "settings" ? tab : "config" };
+  const known = tab === "inbox" || tab === "files" || tab === "history" || tab === "settings" || /^agent-[A-Za-z0-9_-]+$/.test(tab ?? "");
+  return { view: id, tab: known ? (tab as Tab) : "config" };
 }
 
 function stats(list: Agent[]) {
@@ -216,8 +219,13 @@ export default function Dashboard({ user, onUserChanged }: Props) {
   const local = stats(visible ?? []);
   const anyExpanded = visible?.some((a) => !a.collapsed);
   const firstRun = agents !== null && agents.length === 0 && projects.length === 0;
-  // collaborators: a project (never "all") and only its inbox
-  const shownTab: Tab = collab ? "inbox" : tab;
+  // Claude agents pinned as project tabs (input points, e.g. an interviewer)
+  const tabAgents = current && !collab
+    ? (visible ?? []).filter((a) => a.show_tab && a.kind !== "shell" && a.mode !== "openrouter" && a.mode !== "shell")
+    : [];
+  const tabAgent = tab.startsWith("agent-") ? tabAgents.find((a) => `agent-${a.id}` === tab) ?? null : null;
+  // collaborators: a project (never "all") and only its inbox; an agent tab that is gone shows Configuration
+  const shownTab: Tab = collab ? "inbox" : tab.startsWith("agent-") && !tabAgent && agents ? "config" : tab;
   useEffect(() => {
     if (collab && !settings && effectiveView === "all" && projects.length) setView(projects[0].id, "inbox");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -526,6 +534,15 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                     onChange={(k) => setView(current.id, k as Tab)}
                     items={[
                       { key: "inbox", label: <span><InboxOutlined /> Inbox {current.inbox_count ? <Badge count={current.inbox_count} size="small" color="#c8f560" style={{ color: "#0b0d11", boxShadow: "none", marginLeft: 4 }} /> : null}</span> },
+                      ...tabAgents.map((a) => ({
+                        key: `agent-${a.id}`,
+                        label: (
+                          <span className="agent-tab-label">
+                            <CommentOutlined style={{ color: a.color }} /> {a.name}
+                            {a.runtime.status === "busy" && <span className="agent-tab-dot" style={{ background: a.color }} />}
+                          </span>
+                        ),
+                      })),
                       ...(collab ? [] : [
                         { key: "config", label: <span><ApartmentOutlined /> Configuration</span> },
                         { key: "files", label: <span><FolderOpenOutlined /> Files</span> },
@@ -558,6 +575,18 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                 <div className={`tab-body ${!current && mode === "list" ? "tab-body-scroll" : ""}`}>
                 {collab && !current ? (
                   <Empty style={{ padding: 60 }} description={projects.length ? "Pick a project on the left to see its inbox." : "No projects yet."} />
+                ) : current && tabAgent && shownTab === tab ? (
+                  <div className="agent-tab-view" key={tabAgent.id}>
+                    <AgentCard
+                      variant="modal"
+                      agent={tabAgent}
+                      project={current}
+                      fsRoot={fsRoot}
+                      onChange={refresh}
+                      onEdit={() => setDetailId(tabAgent.id)}
+                      onToggle={() => {}}
+                    />
+                  </div>
                 ) : current && shownTab === "inbox" ? (
                   <InboxView project={current} onChanged={refresh} onConfigure={collab ? undefined : () => setView(current.id, "settings")} />
                 ) : current && shownTab === "settings" ? (

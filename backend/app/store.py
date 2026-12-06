@@ -272,6 +272,7 @@ def _load_node(project: dict, d: Path) -> dict:
         "notify_input": cfg.get("notify_input") if cfg.get("notify_input") in ("auto", "on", "off") else "auto",
         "system": _read_text(d / "system.md"),  # intro: appended to Claude's system prompt
         "greet": _bool(cfg.get("greet")),  # terminal: the agent opens the conversation
+        "show_tab": _bool(cfg.get("show_tab")),  # a project tab next to Inbox (an input point)
     }
 
 
@@ -466,7 +467,7 @@ def _unique_slug(p: dict, name: str, exclude_id: str | None = None) -> str:
 
 
 _RUNNABLE_KEYS = ("name", "color", "workdir", "command", "autostart")
-_AGENT_KEYS = ("mode", "model", "permission_mode", "allowed_tools", "keep_conversation", "notify_input", "greet")
+_AGENT_KEYS = ("mode", "model", "permission_mode", "allowed_tools", "keep_conversation", "notify_input", "greet", "show_tab")
 _OPENROUTER_KEYS = ("output", "output_folder", "api_key", "aspect_ratio", "resolution", "duration")
 _TRIGGER_KEYS = ("name", "color", "when", "pattern", "cron", "enabled")
 
@@ -502,8 +503,9 @@ def _config_of(p: dict, n: dict) -> dict:
                 cfg.pop(k, None)
         else:
             cfg.pop("greet", None)  # terminal only
-        if not cfg.get("greet"):
-            cfg.pop("greet", None)
+        for k in ("greet", "show_tab"):
+            if not cfg.get(k):
+                cfg.pop(k, None)
     return {k: v for k, v in cfg.items() if v is not None}
 
 

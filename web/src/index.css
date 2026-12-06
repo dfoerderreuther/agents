@@ -754,3 +754,11 @@ body {
   font-weight: 500;
   font-family: "JetBrains Mono Variable", ui-monospace, monospace;
 }
+
+/* ---- a Claude agent as a project tab ---- */
+.agent-tab-view { display: flex; flex-direction: column; }
+.agent-tab-view > .ant-card { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.agent-tab-view > .ant-card > .ant-card-body { flex: 1; min-height: 0; display: flex !important; flex-direction: column; }
+.agent-tab-view .node-body { height: auto; flex: 1; min-height: 0; }
+.agent-tab-label { display: inline-flex; align-items: center; gap: 6px; }
+.agent-tab-dot { width: 6px; height: 6px; border-radius: 50%; animation: pulse-dot 1.2s ease-in-out infinite; }

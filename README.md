@@ -318,6 +318,13 @@ With **"The agent starts the conversation"** (terminal agents) it opens the sess
 itself and asks for what it needs. A running session picks up a changed intro when restarted. The
 prompt (`prompt.md`) stays what the agent does when the Run button or a trigger starts it.
 
+### Agents as project tabs
+
+A Claude agent people talk to (e.g. a "Change Request Interviewer") can be an input point of its own:
+**Behaviour → Show as a tab next to Inbox** gives it a project tab with its terminal (or transcript) and
+the start / restart / configure buttons, so nobody has to find it on the board. A pulsing dot on the
+tab shows that it is working. Collaborators don't see these tabs (they work in the inbox only).
+
 ### Inbox item types
 
 Different kinds of inbox items can have their own actions (**Settings → Inbox → Item types**), e.g.

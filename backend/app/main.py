@@ -160,6 +160,7 @@ class AgentCreate(NodeBase):
     keep_conversation: bool = True
     notify_input: Literal["auto", "on", "off"] = "auto"
     greet: bool = False  # terminal Claude agent with an intro: it opens the conversation
+    show_tab: bool = False  # Claude agent: own project tab next to Inbox
     model: str | None = MODEL
     board_x: float | None = None
     board_y: float | None = None
@@ -180,6 +181,7 @@ class AgentUpdate(NodeBase):
     output: Literal["text", "image", "video"] | None = None
     system: str | None = PROMPT
     greet: bool | None = None
+    show_tab: bool | None = None
     output_folder: str | None = Field(default=None, max_length=200)
     api_key: str | None = Field(default=None, max_length=60)
     aspect_ratio: str | None = Field(default=None, max_length=20)
