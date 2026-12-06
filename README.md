@@ -169,7 +169,7 @@ around; positions are saved in `board.yaml`. Click an agent or shell to open it,
 a trigger (click the node or one of its lines) opens with *Main* (overview, last firing, *Run now*),
 *History* and *Configuration*. Schedules show up as trigger nodes (next run on the node).
 
-**Groups** are visual frames: click **Group** (top left of the board), drag nodes in and out (the
+**Groups** are visual frames: click **New group** (next to New node; it goes to a free spot), drag nodes in and out (the
 frame lights up while you drop), move a frame by its label with its members, resize it when
 selected, and double-click the label to rename, recolour or remove it. Removing a group keeps its
 nodes where they are. Groups have no effect on how nodes run.
@@ -293,13 +293,13 @@ hover for the full text.
 
 ### Grid
 
-The **#** button in the board's zoom controls shows a dot grid (20 px). While it is on, nodes and groups
+The **#** icon (top left of the board, next to auto layout) shows a dot grid (20 px). While it is on, nodes and groups
 snap to it when dragged, and a group's edges land on it when it is resized; new groups start on it.
 Off: free placement, no dots. The setting (like the mini map's, the compass button) is kept per browser.
 
 ### Auto layout
 
-**Auto layout** (top left of the board) arranges the nodes outside groups left to right along the
+**Auto layout** (the first icon top left of the board) arranges the nodes outside groups left to right along the
 triggers: chains in straight rows, branches side by side, separate flows stacked, unconnected nodes in a
 grid below. Groups are left exactly as they are (position, size, members); the layout is lined up with
 them so flows lead into and out of a group, and no node is placed on one. The assistant calls

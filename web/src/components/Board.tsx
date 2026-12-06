@@ -14,6 +14,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   getBezierPath,
+  useNodesInitialized,
   useNodesState,
   useReactFlow,
   type Connection,
@@ -28,7 +29,6 @@ import {
   ApartmentOutlined,
   CompassOutlined,
   NumberOutlined,
-  BorderOutlined,
   ClockCircleFilled,
   DeleteOutlined,
   EyeFilled,
@@ -417,9 +417,12 @@ interface Props {
   /** Dragged from one runnable node to another: offer an "after" trigger between them. */
   onConnect: (sourceId: string, targetId: string, at: { x: number; y: number }) => void;
   onChanged: () => void;
+  /** Counts up when "New group" (next to New node) is clicked: add a group at a free spot. */
+  groupRequest?: number;
+  onGroupRequestDone?: () => void;
 }
 
-function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, showProject, onOpen, onOpenTrigger, onConnect, onChanged }: Props) {
+function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, showProject, onOpen, onOpenTrigger, onConnect, onChanged, groupRequest, onGroupRequestDone }: Props) {
   const rf = useReactFlow<BoardNode, LinkEdge>();
   const { message } = App.useApp();
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -760,6 +763,19 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     [boxUnder, absoluteOf, setNodes, savePosition, onChanged],
   );
 
+  // "New group" may come while the board is still loading (e.g. from the list view): wait until the
+  // nodes are measured and the view is fitted, so the free spot is found among the real nodes
+  const nodesReady = useNodesInitialized();
+  useEffect(() => {
+    if (!groupRequest || scope.kind !== "project" || !nodesReady) return;
+    const t = setTimeout(() => {
+      onGroupRequestDone?.();
+      void addGroup();
+    }, 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupRequest, nodesReady]);
+
   /** The free place nearest to (x, y) for a w x h box: nothing on the board under it (with a margin).
    *  Searches rings of candidate positions around the wanted one. */
   function freeSpot(x: number, y: number, w: number, h: number): { x: number; y: number } {
@@ -903,16 +919,25 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
         deleteKeyCode={null}
       >
         {grid && <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.5} color="#3a4256" />}
-        {scope.kind === "project" && (
-          <Panel position="top-left">
-            <Flex gap={6}>
-              <Button size="small" icon={<BorderOutlined />} onClick={addGroup}>Group</Button>
-              <Tooltip title="Arrange the nodes outside groups along the triggers; groups stay as they are">
-                <Button size="small" icon={<ApartmentOutlined />} loading={arranging} onClick={autoLayout}>Auto layout</Button>
+        <Panel position="top-left">
+          <Flex gap={4} className="board-tools">
+            {scope.kind === "project" && (
+              <Tooltip title="Auto layout: arrange the nodes outside groups along the triggers; groups stay as they are">
+                <Button size="small" icon={<ApartmentOutlined />} loading={arranging} onClick={autoLayout} aria-label="Auto layout" />
               </Tooltip>
-            </Flex>
-          </Panel>
-        )}
+            )}
+            <Tooltip title={grid ? "Grid on: nodes and groups snap to it. Click to turn off" : "Grid off. Click to show it and snap to it"}>
+              <Button
+                size="small"
+                icon={<NumberOutlined />}
+                onClick={toggleGrid}
+                aria-label="Grid"
+                aria-pressed={grid}
+                className={grid ? "board-tool-on" : undefined}
+              />
+            </Tooltip>
+          </Flex>
+        </Panel>
         <Controls showInteractive={false}>
           <ControlButton
             onClick={toggleMiniMap}
@@ -921,14 +946,6 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
             className={miniMap ? "minimap-toggle on" : "minimap-toggle"}
           >
             <CompassOutlined />
-          </ControlButton>
-          <ControlButton
-            onClick={toggleGrid}
-            title={grid ? "Hide grid (nodes and groups snap to it)" : "Show grid and snap to it"}
-            aria-pressed={grid}
-            className={grid ? "minimap-toggle on" : "minimap-toggle"}
-          >
-            <NumberOutlined />
           </ControlButton>
         </Controls>
         {miniMap && <MiniMap

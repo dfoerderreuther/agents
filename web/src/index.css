@@ -823,3 +823,19 @@ body {
   background-color: rgb(3 4 7 / 0.72) !important;
   backdrop-filter: blur(2px);
 }
+
+/* board tools, top left: icon buttons in a row */
+.board-tools .ant-btn { background: #12151c; }
+.board-tools .board-tool-on { color: var(--ant-color-primary, #c8f560); border-color: color-mix(in srgb, #c8f560 45%, transparent); }
+
+/* secondary action next to a primary one: the primary colour, see-through */
+.ant-btn.btn-soft-primary:not(:disabled) {
+  background: rgb(200 245 96 / 0.14);
+  border-color: rgb(200 245 96 / 0.35);
+  color: #c8f560;
+}
+.ant-btn.btn-soft-primary:not(:disabled):hover {
+  background: rgb(200 245 96 / 0.22) !important;
+  border-color: rgb(200 245 96 / 0.55) !important;
+  color: #d6f88a !important;
+}
