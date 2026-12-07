@@ -549,7 +549,7 @@ async def assistant_send(project_id: str, body: PromptIn, user: dict = Depends(r
         raise HTTPException(400, "Empty message")
     provider = providers.settings()["assistant_provider"]
     if not providers.enabled(provider):
-        raise HTTPException(400, f"The {provider} assistant is disabled in Settings → Agents")
+        raise HTTPException(400, f"The {provider} assistant is disabled in Settings → Agents (Settings → Assistant picks the other provider)")
     task = asyncio.create_task(assistant.send(user["id"], project_id, body.text.strip(), provider=provider))
     _background.add(task)
     task.add_done_callback(_background.discard)

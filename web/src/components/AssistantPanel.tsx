@@ -139,7 +139,7 @@ export default function AssistantPanel({ project, available, provider, onChanged
       >
         {!available ? (
           <Typography.Paragraph type="secondary" style={{ fontSize: 12.5 }}>
-            {providerName} is disabled in Settings → Agents{provider === "claude" ? " or not signed in (Settings → Claude login)" : ""}, so the assistant can't run.
+            {providerName} is disabled in Settings → Agents{provider === "claude" ? " or not signed in (Settings → Claude login)" : ""}, so the assistant can't run. Settings → Assistant switches it to the other provider.
           </Typography.Paragraph>
         ) : entries.length === 0 && !busy ? (
           <div className="assistant-empty">

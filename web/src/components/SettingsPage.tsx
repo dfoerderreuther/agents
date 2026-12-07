@@ -9,6 +9,7 @@ import {
   LockOutlined,
   QuestionCircleFilled,
   ReloadOutlined,
+  MessageOutlined,
   RobotOutlined,
   SendOutlined,
   TeamOutlined,
@@ -22,7 +23,7 @@ import ApiKeysCard from "./ApiKeysCard";
 import { PasswordForm } from "./ChangePasswordDialog";
 import UsersSection from "./UsersSection";
 
-export type SettingsSection = "profile" | "password" | "notifications" | "apikeys" | "agents" | "claude" | "users";
+export type SettingsSection = "profile" | "password" | "notifications" | "apikeys" | "assistant" | "agents" | "claude" | "users";
 
 const NAV: { group: string; admin: boolean; items: { key: SettingsSection; label: string; icon: React.ReactNode }[] }[] = [
   {
@@ -39,6 +40,7 @@ const NAV: { group: string; admin: boolean; items: { key: SettingsSection; label
     items: [
       { key: "notifications", label: "Notifications", icon: <BellOutlined /> },
       { key: "apikeys", label: "API keys", icon: <KeyOutlined /> },
+      { key: "assistant", label: "Assistant", icon: <MessageOutlined /> },
       { key: "agents", label: "Agents", icon: <RobotOutlined /> },
       { key: "claude", label: "Claude login", icon: <RobotOutlined /> },
       { key: "users", label: "Users", icon: <TeamOutlined /> },
@@ -55,7 +57,8 @@ const TITLES: Record<SettingsSection, { title: string; text: React.ReactNode }> 
   },
   apikeys: { title: "API keys", text: "Keys for external model providers, used by the whole program." },
   claude: { title: "Claude login", text: "The claude CLI login all agents on this machine use." },
-  agents: { title: "Agents", text: "Choose the configuration assistant and enable CLI agent providers for this machine." },
+  assistant: { title: "Assistant", text: "The chat next to each project's board that answers questions and sets up nodes, triggers and groups." },
+  agents: { title: "Agents", text: "Enable CLI agent providers for this machine." },
   users: { title: "Users", text: "Only admins can add accounts. There is no public sign-up." },
 };
 
@@ -87,7 +90,7 @@ export default function SettingsPage({ section, user, onSection, onBack, onUserC
     if (isAdmin) api.settings().then(setData).catch((e) => setError((e as Error).message));
   }, [isAdmin]);
 
-  const needsData = ["notifications", "apikeys", "agents", "claude"].includes(current);
+  const needsData = ["notifications", "apikeys", "assistant", "agents", "claude"].includes(current);
 
   return (
     <div className="settings-page">
@@ -123,6 +126,8 @@ export default function SettingsPage({ section, user, onSection, onBack, onUserC
             <SubHead title="OpenRouter" />
             <ApiKeysCard keys={data!.openrouter_keys} onChange={(openrouter_keys) => setData((d) => (d ? { ...d, openrouter_keys } : d))} />
           </>
+        ) : current === "assistant" ? (
+          <AssistantSection data={data!} onData={setData} />
         ) : current === "agents" ? (
           <AgentsSection data={data!} onData={setData} />
         ) : current === "claude" ? (
@@ -213,6 +218,70 @@ function PasswordSection() {
 
 // ---- Administration ----------------------------------------------------------------------------
 
+const ASSISTANT_OPTIONS: { value: AgentSettings["assistant_provider"]; name: string; text: React.ReactNode; enabledKey: "claude_enabled" | "github_enabled" }[] = [
+  { value: "claude", name: "Claude", text: <>Runs <code>claude -p</code> with the console's MCP tools, using the Claude login of this machine.</>, enabledKey: "claude_enabled" },
+  { value: "github", name: "GitHub Copilot", text: <>Runs the <code>copilot</code> CLI with the same tools, using its local login (<code>copilot login</code> on the host).</>, enabledKey: "github_enabled" },
+];
+
+function AssistantSection({ data, onData }: { data: Settings; onData: (s: Settings) => void }) {
+  const { message } = App.useApp();
+  const [provider, setProvider] = useState(data.agents.assistant_provider);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      onData(await api.saveSettings({ agents: { assistant_provider: provider } }));
+      message.success("Assistant saved");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const chosen = ASSISTANT_OPTIONS.find((o) => o.value === provider)!;
+  return (
+    <div style={{ maxWidth: 680 }}>
+      <SubHead title="Runs on" />
+      <Flex vertical gap={10} style={{ marginBottom: 16 }} role="radiogroup" aria-label="Assistant provider">
+        {ASSISTANT_OPTIONS.map((o) => {
+          const on = data.agents[o.enabledKey];
+          return (
+            <button
+              key={o.value}
+              type="button"
+              role="radio"
+              aria-checked={provider === o.value}
+              className={`choice-card ${provider === o.value ? "active" : ""}`}
+              onClick={() => setProvider(o.value)}
+            >
+              <span className="choice-dot" />
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span className="choice-name">
+                  {o.name}
+                  {!on && <Tag color="warning" style={{ marginLeft: 8 }}>disabled in Agents</Tag>}
+                </span>
+                <span className="choice-text">{o.text}</span>
+              </span>
+            </button>
+          );
+        })}
+      </Flex>
+      <Typography.Paragraph type="secondary">
+        Claude and GitHub Copilot keep separate conversations per project; switching back restores that provider's chat.
+      </Typography.Paragraph>
+      {!data.agents[chosen.enabledKey] && (
+        <Alert type="warning" showIcon style={{ marginBottom: 16 }} title={`${chosen.name} agents are disabled (Settings → Agents), so the assistant can't run there.`} />
+      )}
+      {error && <Alert type="error" showIcon style={{ marginBottom: 16 }} title={error} />}
+      <Button type="primary" loading={saving} disabled={provider === data.agents.assistant_provider} onClick={save}>Save</Button>
+    </div>
+  );
+}
+
 function AgentsSection({ data, onData }: { data: Settings; onData: (s: Settings) => void }) {
   const { message } = App.useApp();
   const [form, setForm] = useState<AgentSettings>(data.agents);
@@ -223,7 +292,7 @@ function AgentsSection({ data, onData }: { data: Settings; onData: (s: Settings)
     setSaving(true);
     setError(null);
     try {
-      onData(await api.saveSettings({ agents: form }));
+      onData(await api.saveSettings({ agents: { claude_enabled: form.claude_enabled, github_enabled: form.github_enabled } }));
       message.success("Agent settings saved");
     } catch (e) {
       setError((e as Error).message);
@@ -236,10 +305,6 @@ function AgentsSection({ data, onData }: { data: Settings; onData: (s: Settings)
   return (
     <div style={{ maxWidth: 680 }}>
       <Form layout="vertical" requiredMark={false}>
-        <Form.Item label="Configuration assistant" extra="The chat next to each project's board. Claude and GitHub keep separate conversations; switching back restores that provider's chat.">
-          <Select value={form.assistant_provider} onChange={(v) => setForm((f) => ({ ...f, assistant_provider: v }))}
-            options={[{ value: "claude", label: "Claude" }, { value: "github", label: "GitHub Copilot" }]} />
-        </Form.Item>
         <Form.Item label="Enable Claude agents">
           <Switch checked={form.claude_enabled} onChange={(v) => setForm((f) => ({ ...f, claude_enabled: v }))} />
         </Form.Item>
@@ -252,7 +317,7 @@ function AgentsSection({ data, onData }: { data: Settings; onData: (s: Settings)
         Existing nodes and running work are kept. GitHub uses the installed <code>copilot</code> CLI and its local login;
         sign in with <code>copilot login</code> on the host if needed.
       </Typography.Paragraph>
-      {!selectedEnabled && <Alert type="warning" showIcon style={{ marginBottom: 16 }} title="The selected assistant is disabled. Enable its provider or choose the other assistant." />}
+      {!selectedEnabled && <Alert type="warning" showIcon style={{ marginBottom: 16 }} title="The assistant runs on this provider (Settings → Assistant): pick the other one there, or keep it enabled." />}
       {error && <Alert type="error" showIcon style={{ marginBottom: 16 }} title={error} />}
       <Button type="primary" loading={saving} onClick={save}>Save</Button>
     </div>

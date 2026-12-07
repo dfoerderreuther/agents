@@ -843,3 +843,33 @@ body {
   border-color: rgb(200 245 96 / 0.55) !important;
   color: #d6f88a !important;
 }
+
+/* settings: one-of-n choice as cards */
+.choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: #11141a;
+  border: 1px solid #252b37;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.choice-card:hover { border-color: #3a4357; }
+.choice-card.active { border-color: rgb(200 245 96 / 0.6); background: rgb(200 245 96 / 0.06); }
+.choice-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  border-radius: 50%;
+  border: 1.5px solid #5d6576;
+}
+.choice-card.active .choice-dot { border-color: #c8f560; box-shadow: inset 0 0 0 3px #11141a; background: #c8f560; }
+.choice-name { display: block; font-weight: 600; font-size: 14px; }
+.choice-text { display: block; margin-top: 3px; font-size: 12.5px; color: #8a93a6; line-height: 1.5; }

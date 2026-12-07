@@ -277,8 +277,8 @@ and use the same prompts, schedules and triggers.
 - Replies, tool calls, errors and duration appear in the transcript. Runs can be cancelled.
   GitHub runs do not report Claude subscription usage or a dollar cost.
 
-Admins choose **Settings → Agents → Configuration assistant**: **Claude** (the existing default)
-or **GitHub Copilot**. The **Enable Claude agents** and **Enable GitHub Copilot agents** switches both
+Admins choose what the assistant runs on in **Settings → Assistant**: **Claude** (the default)
+or **GitHub Copilot**. In **Settings → Agents**, the **Enable Claude agents** and **Enable GitHub Copilot agents** switches both
 default to on. Disabling a provider blocks new nodes and new runs (manual, scheduled and triggered),
 including its configuration assistant, without removing nodes or stopping work already running.
 The selected assistant is unavailable if its provider is disabled.
