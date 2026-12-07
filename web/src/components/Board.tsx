@@ -548,6 +548,13 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     const layout = layeredLayout(items.filter((n) => !n.group_id || !visibleGroupIds.has(n.group_id)).map((n) => n.id), links);
     setNodes((prev) => {
       const prevById = new Map(prev.map((n) => [n.id, n]));
+      // a collapsed group lying under an open one is hidden by it: it takes no clicks, so a tap on the
+      // open group's background pans the board instead of grabbing the card underneath
+      const openRects = visibleGroups.filter((g) => !g.collapsed).map((g) => ({ x: g.x, y: g.y, w: g.width, h: g.height }));
+      const covered = (g: BoardGroup) => {
+        const w = COLLAPSED_W, h = collapsedH(g);
+        return openRects.some((o) => g.x < o.x + o.w && o.x < g.x + w && g.y < o.y + o.h && o.y < g.y + h);
+      };
       const boxNodes: BoxNode[] = visibleGroups.map((g) => {
         const old = prevById.get(g.id);
         // a frame moved or resized elsewhere (auto layout, another browser) follows the server
@@ -563,7 +570,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
           width: g.collapsed ? COLLAPSED_W : keep ? old.width ?? g.width : g.width,
           height: g.collapsed ? collapsedH(g) : keep ? old.height ?? g.height : g.height,
           dragHandle: g.collapsed ? undefined : ".box-label",
-          className: g.collapsed ? "board-box collapsed" : "board-box",
+          className: g.collapsed ? `board-box collapsed${covered(g) ? " covered" : ""}` : "board-box",
           zIndex: g.collapsed ? 10 : 20, // an open group lies on top of the collapsed ones next to it
           data: { group: g, dropTarget: old?.type === "box" ? old.data.dropTarget : false, members: membersOf(g.id), onToggle: toggleGroup, onEdit: setEditingGroup, onResized },
         };

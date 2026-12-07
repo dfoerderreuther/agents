@@ -375,7 +375,7 @@ body {
 
 /* ---- board groups: dashed frame on black, coloured label ---- */
 .react-flow__node.board-box {
-  pointer-events: none !important; /* the frame inside (.box-frame) takes the clicks; the label drags the group */
+  pointer-events: none !important; /* the empty frame area pans the board and lets edges be clicked; the label drags the group */
   background: transparent;
 }
 .board-box .box-label,
@@ -389,7 +389,6 @@ body {
   border: 1.5px dashed color-mix(in srgb, var(--box-color) 70%, transparent);
   border-radius: 14px;
   background: #000; /* solid: an open group covers the collapsed groups it overlaps */
-  pointer-events: all; /* and takes the clicks there, so nothing underneath is grabbed by accident */
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .box-frame.drop {
@@ -634,6 +633,11 @@ body {
 /* ---- collapsed group: one card, links attach to it ---- */
 .react-flow__node.board-box.collapsed {
   pointer-events: all !important;
+}
+/* ... unless an open group lies on top of it: then taps there pan the board */
+.react-flow__node.board-box.collapsed.covered,
+.react-flow__node.board-box.collapsed.covered * {
+  pointer-events: none !important;
 }
 .box-card {
   width: 100%;
