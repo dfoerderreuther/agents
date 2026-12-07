@@ -32,6 +32,7 @@ import { api, type Agent, type AssistantProvider, type BoardGroup, type Project,
 import { signOut, type SessionUser } from "../lib/auth";
 import SettingsPage, { type SettingsSection } from "./SettingsPage";
 import FileBrowser from "./FileBrowser";
+import ProjectOverview from "./ProjectOverview";
 import { shortPath } from "../lib/format";
 import { C } from "../theme";
 import AgentCard from "./AgentCard";
@@ -346,7 +347,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
   );
 
   const menuItems: MenuProps["items"] = [
-    ...(collab ? [] : [{ key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All nodes" count={global.total} busy={global.busy} /> }]),
+    ...(collab ? [] : [{ key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All projects" count={global.total} busy={global.busy} /> }]),
     {
       type: "group",
       key: "projects",
@@ -498,12 +499,13 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                   <div style={{ flex: 1, minWidth: 260 }}>
                     <Flex align="center" gap={10}>
                       <Typography.Title level={3} style={{ margin: 0 }} ellipsis>
-                        {current ? current.name : "All nodes"}
+                        {current ? current.name : "All projects"}
                       </Typography.Title>
                       {current?.paused && <Tag icon={<PauseCircleOutlined />} variant="filled">paused</Tag>}
                     </Flex>
                     {!collab && <div className="stat-row" style={{ marginTop: 6 }}>
                       {current && <span title={current.folder}>{shortPath(current.folder, fsRoot)}</span>}
+                      {!current && <span><b>{projects.length}</b> projects</span>}
                       <span><b>{local.total}</b> nodes</span>
                       <span><b>{visibleTriggers.length}</b> triggers</span>
                       <span><b style={{ color: C.idle }}>{local.running}</b> running</span>
@@ -531,7 +533,9 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                         <Button icon={<PauseCircleOutlined />}>Pause</Button>
                       </Popconfirm>
                     ))}
-                    {!current && newNode()}
+                    {!current && (
+                      <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditingProject("new")}>New project</Button>
+                    )}
                   </Flex>}
                 </div>
 
@@ -642,7 +646,9 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                     <AssistantPanel key={`${current.id}-${assistantProvider}`} project={current} provider={assistantProvider}
                       available={providers[assistantProvider]} onChanged={refresh} />
                   </div>
-                ) : configView}
+                ) : (
+                  <ProjectOverview projects={projects} agents={agents ?? []} triggers={triggers} fsRoot={fsRoot} onOpen={(id, t) => setView(id, t)} />
+                )}
                 </div>
               </>
             )

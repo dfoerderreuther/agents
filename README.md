@@ -109,7 +109,7 @@ my-project/
 ## How it works
 
 - **Projects.** The sidebar lists projects with node counts, an inbox badge and a pulse when one
-  is working. `All nodes` shows every project's board at once. A project's folder can't change
+  is working. `All projects` shows one card per project (nodes, running and working, inbox items, health warnings, next scheduled run); a click opens the project, the inbox chip its inbox. A project's folder can't change
   after creation (its configuration lives there).
 - **Pause / Activate.** The project header has a *Pause* button. While a project is paused,
   nothing in it starts on its own: schedules are removed (restored on *Activate*), triggers into or

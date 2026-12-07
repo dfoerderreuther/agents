@@ -873,3 +873,65 @@ body {
 .choice-card.active .choice-dot { border-color: #c8f560; box-shadow: inset 0 0 0 3px #11141a; background: #c8f560; }
 .choice-name { display: block; font-weight: 600; font-size: 14px; }
 .choice-text { display: block; margin-top: 3px; font-size: 12.5px; color: #8a93a6; line-height: 1.5; }
+
+/* ---- All projects: one card per project ---- */
+.project-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+  align-content: start;
+  align-items: start;
+  padding-bottom: 24px;
+}
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  background: #11141a;
+  border: 1px solid #252b37;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.project-card:hover,
+.project-card:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--project-color) 55%, #252b37);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--project-color) 25%, transparent), 0 10px 30px rgb(0 0 0 / 0.35);
+  transform: translateY(-1px);
+}
+.project-card-head { display: flex; align-items: center; gap: 10px; }
+.project-card-bar { width: 5px; height: 22px; border-radius: 3px; background: var(--project-color); box-shadow: 0 0 12px color-mix(in srgb, var(--project-color) 40%, transparent); }
+.project-card-name { flex: 1; min-width: 0; font-size: 17px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-card-desc {
+  color: #8a93a6;
+  font-size: 13px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.project-card-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: #8a93a6; }
+.project-card-stats b { color: #e7e9ee; font-weight: 600; }
+.project-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+.project-card-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 22px;
+  appearance: none;
+  color: #aab1bf;
+  background: #161a22;
+  border: 1px solid #252b37;
+  border-radius: 999px;
+}
+.project-card-chip.inbox { color: #c8f560; background: rgb(200 245 96 / 0.1); border-color: rgb(200 245 96 / 0.3); cursor: pointer; }
+.project-card-chip.inbox:hover { background: rgb(200 245 96 / 0.18); }
+.project-card-chip.warn { color: #ffb84d; background: rgb(255 184 77 / 0.1); border-color: rgb(255 184 77 / 0.3); }
+.project-card-path { margin-left: auto; font-size: 11px; color: #5d6576; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
