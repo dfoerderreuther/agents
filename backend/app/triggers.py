@@ -225,7 +225,7 @@ async def _fire(t: dict, values: dict[str, str], label: str | None, depth: int) 
     else:
         result = "; ".join(f"{n['name']}: {r}" for n, r in zip(targets, results))
     last_fired[t["id"]] = {"at": time.time(), "file": label, "result": result}
-    history.record(t["id"], started, why, time.time() - started, result)
+    history.record(t["id"], started, why, None, result)
 
 
 def fire(t: dict, values: dict[str, str], label: str | None = None, depth: int = 0, now: float | None = None) -> bool:

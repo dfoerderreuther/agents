@@ -145,7 +145,7 @@ export interface Trigger {
   next_run: number | null;
 }
 
-/** One run of a node: started at, by what, how long (seconds; null = nothing ran / still running), how it ended (null = running). */
+/** One run of a node: started at, by what, how long (seconds; null = not applicable / still running), how it ended (null = running). */
 export interface HistoryEntry {
   at: number;
   source: string;

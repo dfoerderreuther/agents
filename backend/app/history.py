@@ -1,8 +1,8 @@
 """One-line run history per node: .agentsproject/<node>/runtime/history.log
 
-Each line, tab-separated: start time, what started it, run time in seconds ("-" when nothing
-ran), end event. Runs are Claude turns (terminal or headless), shell job runs and service
-sessions; skipped or failed attempts from triggers are recorded too, with no run time.
+Each line, tab-separated: start time, what started it, run time in seconds ("-" when not
+applicable), end event. Runs are Claude turns (terminal or headless), shell job runs and
+service sessions; trigger firings and skipped or failed attempts have no run time.
 """
 import logging
 import time

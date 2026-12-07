@@ -113,7 +113,7 @@ export default function ProjectHistory({ projectId, agents, triggers, nodeId }: 
                   {n?.name ?? "(deleted node)"}
                 </span>}
                 <span className="h-src" title={r.source}>{r.source}</span>
-                <span className="h-dur">{r.end == null ? fmtDuration(now - r.at) : r.duration == null ? "–" : fmtDuration(r.duration)}</span>
+                <span className="h-dur">{n?.trigger ? "–" : r.end == null ? fmtDuration(now - r.at) : r.duration == null ? "–" : fmtDuration(r.duration)}</span>
                 <span className="h-end" title={r.end ?? "running"} style={{ color: endColor(r.end) }}>{r.end ?? "running…"}</span>
               </div>
             );
