@@ -14,7 +14,7 @@ import {
   TeamOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { api, type Settings, type SettingsInput } from "../lib/api";
+import { api, type AgentSettings, type Settings, type SettingsInput } from "../lib/api";
 import { authClient, type SessionUser } from "../lib/auth";
 import { relTime } from "../lib/format";
 import { C, MONO } from "../theme";
@@ -22,7 +22,7 @@ import ApiKeysCard from "./ApiKeysCard";
 import { PasswordForm } from "./ChangePasswordDialog";
 import UsersSection from "./UsersSection";
 
-export type SettingsSection = "profile" | "password" | "notifications" | "apikeys" | "claude" | "users";
+export type SettingsSection = "profile" | "password" | "notifications" | "apikeys" | "agents" | "claude" | "users";
 
 const NAV: { group: string; admin: boolean; items: { key: SettingsSection; label: string; icon: React.ReactNode }[] }[] = [
   {
@@ -39,6 +39,7 @@ const NAV: { group: string; admin: boolean; items: { key: SettingsSection; label
     items: [
       { key: "notifications", label: "Notifications", icon: <BellOutlined /> },
       { key: "apikeys", label: "API keys", icon: <KeyOutlined /> },
+      { key: "agents", label: "Agents", icon: <RobotOutlined /> },
       { key: "claude", label: "Claude login", icon: <RobotOutlined /> },
       { key: "users", label: "Users", icon: <TeamOutlined /> },
     ],
@@ -54,6 +55,7 @@ const TITLES: Record<SettingsSection, { title: string; text: React.ReactNode }> 
   },
   apikeys: { title: "API keys", text: "Keys for external model providers, used by the whole program." },
   claude: { title: "Claude login", text: "The claude CLI login all agents on this machine use." },
+  agents: { title: "Agents", text: "Choose the configuration assistant and enable CLI agent providers for this machine." },
   users: { title: "Users", text: "Only admins can add accounts. There is no public sign-up." },
 };
 
@@ -85,7 +87,7 @@ export default function SettingsPage({ section, user, onSection, onBack, onUserC
     if (isAdmin) api.settings().then(setData).catch((e) => setError((e as Error).message));
   }, [isAdmin]);
 
-  const needsData = ["notifications", "apikeys", "claude"].includes(current);
+  const needsData = ["notifications", "apikeys", "agents", "claude"].includes(current);
 
   return (
     <div className="settings-page">
@@ -121,6 +123,8 @@ export default function SettingsPage({ section, user, onSection, onBack, onUserC
             <SubHead title="OpenRouter" />
             <ApiKeysCard keys={data!.openrouter_keys} onChange={(openrouter_keys) => setData((d) => (d ? { ...d, openrouter_keys } : d))} />
           </>
+        ) : current === "agents" ? (
+          <AgentsSection data={data!} onData={setData} />
         ) : current === "claude" ? (
           <ClaudeSection data={data!} onData={setData} />
         ) : (
@@ -208,6 +212,52 @@ function PasswordSection() {
 }
 
 // ---- Administration ----------------------------------------------------------------------------
+
+function AgentsSection({ data, onData }: { data: Settings; onData: (s: Settings) => void }) {
+  const { message } = App.useApp();
+  const [form, setForm] = useState<AgentSettings>(data.agents);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      onData(await api.saveSettings({ agents: form }));
+      message.success("Agent settings saved");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const selectedEnabled = form.assistant_provider === "github" ? form.github_enabled : form.claude_enabled;
+  return (
+    <div style={{ maxWidth: 680 }}>
+      <Form layout="vertical" requiredMark={false}>
+        <Form.Item label="Configuration assistant" extra="The chat next to each project's board. Claude and GitHub keep separate conversations; switching back restores that provider's chat.">
+          <Select value={form.assistant_provider} onChange={(v) => setForm((f) => ({ ...f, assistant_provider: v }))}
+            options={[{ value: "claude", label: "Claude" }, { value: "github", label: "GitHub Copilot" }]} />
+        </Form.Item>
+        <Form.Item label="Enable Claude agents">
+          <Switch checked={form.claude_enabled} onChange={(v) => setForm((f) => ({ ...f, claude_enabled: v }))} />
+        </Form.Item>
+        <Form.Item label="Enable GitHub Copilot agents">
+          <Switch checked={form.github_enabled} onChange={(v) => setForm((f) => ({ ...f, github_enabled: v }))} />
+        </Form.Item>
+      </Form>
+      <Typography.Paragraph type="secondary">
+        Both providers are enabled by default. Disabling one blocks new nodes and new runs, including schedules and triggers.
+        Existing nodes and running work are kept. GitHub uses the installed <code>copilot</code> CLI and its local login;
+        sign in with <code>copilot login</code> on the host if needed.
+      </Typography.Paragraph>
+      {!selectedEnabled && <Alert type="warning" showIcon style={{ marginBottom: 16 }} title="The selected assistant is disabled. Enable its provider or choose the other assistant." />}
+      {error && <Alert type="error" showIcon style={{ marginBottom: 16 }} title={error} />}
+      <Button type="primary" loading={saving} onClick={save}>Save</Button>
+    </div>
+  );
+}
 
 function useSettingsForm(data: Settings, onData: (s: Settings) => void) {
   const { message } = App.useApp();

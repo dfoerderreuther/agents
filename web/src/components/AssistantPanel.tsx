@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { App, Button, Flex, Input, Popconfirm, Tooltip, Typography } from "antd";
 import { CommentOutlined, DoubleRightOutlined, PlusOutlined, SendOutlined, StopOutlined } from "@ant-design/icons";
-import { api, type Project, type TranscriptEntry } from "../lib/api";
+import { api, type AssistantProvider, type Project, type TranscriptEntry } from "../lib/api";
 import { MONO } from "../theme";
 import { TranscriptEntries } from "./Transcript";
 
 interface Props {
   project: Project;
-  /** claude is signed in on the server */
+  /** The selected provider is enabled (and Claude has not reported a missing login). */
   available: boolean;
+  provider: AssistantProvider;
   /** The assistant changed something: reload nodes and triggers. */
   onChanged: () => void;
 }
@@ -20,8 +21,9 @@ const SUGGESTIONS = [
   "Why did the last run fail?",
 ];
 
-/** Chat with Claude about this project's configuration (claude -p with the agents MCP server). */
-export default function AssistantPanel({ project, available, onChanged }: Props) {
+/** Chat with the selected CLI about the project through the agents MCP server. */
+export default function AssistantPanel({ project, available, provider, onChanged }: Props) {
+  const providerName = provider === "github" ? "GitHub Copilot" : "Claude";
   const { message } = App.useApp();
   const [open, setOpenState] = useState(() => localStorage.getItem("agents.assistant") !== "closed");
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
@@ -47,6 +49,11 @@ export default function AssistantPanel({ project, available, onChanged }: Props)
       try {
         const t = await api.assistant(project.id, seq.current);
         if (!alive) return;
+        if (t.provider !== provider) {
+          onChanged();
+          timer = setTimeout(poll, 1000);
+          return;
+        }
         if (t.seq < seq.current) {
           seq.current = 0;
           setEntries([]);
@@ -66,7 +73,7 @@ export default function AssistantPanel({ project, available, onChanged }: Props)
       alive = false;
       clearTimeout(timer);
     };
-  }, [project.id, open]);
+  }, [project.id, open, provider]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -111,7 +118,7 @@ export default function AssistantPanel({ project, available, onChanged }: Props)
     <div className="assistant hl">
       <Flex align="center" gap={6} className="assistant-head">
         <CommentOutlined style={{ color: project.color }} />
-        <span style={{ fontWeight: 600, flex: 1 }}>Assistant</span>
+        <span style={{ fontWeight: 600, flex: 1 }}>Assistant · {providerName}</span>
         <Popconfirm title="Start a new conversation?" description="The chat is cleared; the configuration stays." okText="New conversation" onConfirm={reset}>
           <Tooltip title="New conversation">
             <Button type="text" size="small" icon={<PlusOutlined />} disabled={!entries.length && !busy} />
@@ -132,12 +139,12 @@ export default function AssistantPanel({ project, available, onChanged }: Props)
       >
         {!available ? (
           <Typography.Paragraph type="secondary" style={{ fontSize: 12.5 }}>
-            claude is not signed in on this machine (Settings → Claude login), so the assistant can't run.
+            {providerName} is disabled in Settings → Agents{provider === "claude" ? " or not signed in (Settings → Claude login)" : ""}, so the assistant can't run.
           </Typography.Paragraph>
         ) : entries.length === 0 && !busy ? (
           <div className="assistant-empty">
             <Typography.Paragraph type="secondary" style={{ fontSize: 12.5 }}>
-              Ask Claude about <b>{project.name}</b> or have it set things up: nodes, triggers, schedules, prompts.
+              Ask {providerName} about <b>{project.name}</b> or have it set things up: nodes, triggers, schedules, prompts.
               Changes appear on the board right away. It can read the project's files but not edit them or run commands.
             </Typography.Paragraph>
             <Flex vertical gap={6}>

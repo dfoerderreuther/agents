@@ -1,8 +1,8 @@
-"""Headless agents: each prompt runs `claude -p` once, without a terminal.
+"""Transcript agents: each prompt runs a CLI once, without a terminal.
 
 Output is read as stream-json and kept as a transcript (memory + a JSONL file per
-agent). With "keep conversation" on, runs resume the same Claude session, so the
-agent remembers earlier prompts. Uses the same claude login as terminal agents.
+agent). With "keep conversation" on, runs resume the provider's session.
+GitHub Copilot adapts its arguments and events in copilot.py.
 Turn start/end feed the trigger engine directly (no hooks needed).
 """
 
@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import history, store
+from . import history, providers, store
 from .config import ROOT
 from .sessions import clean_env, trigger_source_dirs
 
@@ -35,7 +35,10 @@ def _cut(text: str, limit: int = MAX_TEXT) -> str:
 
 
 def build_argv(agent: dict, resume_id: str | None, new_id: str | None) -> list[str]:
-    """claude argv for one headless run. Raises ValueError for non-claude commands."""
+    """CLI argv for one transcript run; validates the provider's executable."""
+    if agent.get("mode") == "github":
+        from .copilot import build_argv as copilot_argv
+        return copilot_argv(agent, resume_id, new_id)
     argv = shlex.split(agent.get("command") or "claude")
     if not argv or os.path.basename(argv[0]) != "claude":
         raise ValueError("Headless mode needs a command that starts with claude")
@@ -72,6 +75,8 @@ def build_argv(agent: dict, resume_id: str | None, new_id: str | None) -> list[s
 
 
 class Runner:
+    session_key = "claude_session"
+
     def __init__(self, agent_id: str) -> None:
         self.agent_id = agent_id
         self.entries: list[dict] = []
@@ -81,6 +86,7 @@ class Runner:
         self.last_output_at: float | None = None
         self.exit_code: int | None = None
         self.cancelled = False
+        self.run_error: str | None = None
         self._load()
 
     # --- transcript ---------------------------------------------------------
@@ -160,6 +166,9 @@ class Runner:
         return ev.get("session_id")
 
     # --- run ----------------------------------------------------------------
+    def command(self, agent: dict, prompt: str, resume_id: str | None, new_id: str | None) -> tuple[list[str], str]:
+        return build_argv(agent, resume_id, new_id), prompt
+
     async def run(self, agent: dict, prompt: str, source: str, shown: str | None = None) -> str:
         """shown: what the transcript shows instead of a long prompt (e.g. a kick-start task)."""
         from . import triggers  # circular: triggers -> scheduler -> headless
@@ -167,11 +176,15 @@ class Runner:
         # The configuration assistant (assistant.py) uses this runner too: it is no node,
         # so no history, triggers or notifications, and its session id lives in its own state.
         quiet = bool(agent.get("assistant"))
+        reason = providers.disabled_reason(agent)
+        if reason:
+            self.add("error", text=reason)
+            return f"failed: {reason}"
         keep = agent.get("keep_conversation", True)
-        resume_id = agent.get("claude_session") if keep else None
+        resume_id = agent.get(self.session_key) if keep else None
         new_id = None if resume_id else str(uuid.uuid4())
         try:
-            argv = build_argv(agent, resume_id, new_id)
+            argv, stdin = self.command(agent, prompt, resume_id, new_id)
         except ValueError as e:
             self.add("error", text=str(e))
             return f"failed: {e}"
@@ -183,6 +196,7 @@ class Runner:
         shell = os.environ.get("SHELL") or "/bin/zsh"
         env = clean_env() | {"AGENT_ID": agent["id"], "AGENT_NAME": agent["name"]}
         self.cancelled = False
+        self.run_error = None
         self.started_at = time.time()
         self.exit_code = None
         if not quiet:
@@ -196,7 +210,7 @@ class Runner:
                 cwd=agent["home_dir"], env=env, limit=16 * 1024 * 1024,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
-            self.proc.stdin.write(prompt.encode())
+            self.proc.stdin.write(stdin.encode())
             await self.proc.stdin.drain()
             self.proc.stdin.close()
 
@@ -216,7 +230,8 @@ class Runner:
                     if text:
                         self.add("info", text=_cut(text))
                     continue
-                session_id = self._event(ev) or session_id
+                if isinstance(ev, dict):
+                    session_id = self._event(ev) or session_id
             self.exit_code = await self.proc.wait()
             await err_task
         except Exception as e:  # spawn failure etc.
@@ -231,6 +246,8 @@ class Runner:
         if self.cancelled:
             self.add("error", text="Cancelled")
             result = "cancelled"
+        elif self.run_error:
+            result = f"failed: {self.run_error}"
         elif self.exit_code == 0:
             result = "sent"
         else:
@@ -239,17 +256,17 @@ class Runner:
             result = f"failed: {stderr_tail[-1] if stderr_tail else f'exit code {self.exit_code}'}"
         denied = any(e["kind"] == "result" and e.get("denied") for e in self.entries[-50:] if e["at"] >= self.started_at)
         if quiet:
-            if keep and session_id and session_id != agent.get("claude_session"):
+            if keep and session_id and session_id != agent.get(self.session_key):
                 from . import db
-                db.set_state(agent["id"], "claude_session", session_id)
+                db.set_state(agent["id"], self.session_key, session_id)
             return result
         if result.startswith("failed") or denied:
             from . import notify
             task = asyncio.create_task(notify.agent_needs_input(agent, "denied" if denied else "failed"))
             _tasks.add(task)
             task.add_done_callback(_tasks.discard)
-        if keep and session_id and session_id != agent.get("claude_session"):
-            store.set_claude_session(agent["id"], session_id)
+        if keep and session_id and session_id != agent.get(self.session_key):
+            store.set_session(agent["id"], session_id, self.session_key)
         history.end(agent["id"], "finished" if result == "sent" else result)
         await triggers.on_turn_end(agent["id"])
         return result
@@ -268,19 +285,23 @@ class HeadlessManager:
     def __init__(self) -> None:
         self.runners: dict[str, Runner] = {}
 
-    def get(self, agent_id: str) -> Runner:
-        """The runner of a headless Claude agent, or of an OpenRouter agent (same transcript)."""
+    def get(self, agent_id: str, mode: str | None = None) -> Runner:
+        """One transcript runner per node or configuration assistant."""
         node = store.get_agent(agent_id)
-        openrouter = bool(node and node.get("mode") == "openrouter")
+        mode = mode or (node or {}).get("mode")
+        if mode == "openrouter":
+            from .openrouter import OpenRouterRunner
+            runner_type = OpenRouterRunner
+        elif mode == "github":
+            from .copilot import CopilotRunner
+            runner_type = CopilotRunner
+        else:
+            runner_type = Runner
         r = self.runners.get(agent_id)
-        if r is not None and (type(r).__name__ == "OpenRouterRunner") != openrouter and not r.busy:
-            r = None  # the node switched between Claude and OpenRouter
+        if r is not None and type(r) is not runner_type and not r.busy:
+            r = None
         if r is None:
-            if openrouter:
-                from .openrouter import OpenRouterRunner  # circular: openrouter -> headless
-                r = OpenRouterRunner(agent_id)
-            else:
-                r = Runner(agent_id)
+            r = runner_type(agent_id)
             self.runners[agent_id] = r
         return r
 

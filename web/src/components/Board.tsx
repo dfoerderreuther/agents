@@ -100,7 +100,7 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
   const running = status === "idle" || status === "busy";
   const rel = project ? relativeTo(agent.home_dir, project.folder) : null;
   const ctx = running ? agent.telemetry?.context_pct : null;
-  const tag = agent.kind === "shell" ? (agent.run === "job" ? "job" : ">_") : agent.mode === "headless" ? "-p" : agent.mode === "openrouter" ? agent.output ?? "text" : null;
+  const tag = agent.kind === "shell" ? (agent.run === "job" ? "job" : ">_") : agent.mode === "github" ? "github" : agent.mode === "headless" ? "-p" : agent.mode === "openrouter" ? agent.output ?? "text" : null;
   return (
     <div
       className={`board-node ${status === "busy" ? "busy" : ""} ${agent.health ? "health-warn" : ""}`}
@@ -124,7 +124,7 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
             </Tooltip>
           )}
           {tag && (
-            <Tooltip title={agent.kind === "shell" ? `${agent.run === "job" ? "Job" : "Service"}${agent.command ? ` · ${agent.command}` : ""}` : "Headless: runs claude -p per prompt"}>
+            <Tooltip title={agent.kind === "shell" ? `${agent.run === "job" ? "Job" : "Service"}${agent.command ? ` · ${agent.command}` : ""}` : agent.mode === "github" ? "GitHub Copilot: one CLI run per prompt" : "Headless: runs claude -p per prompt"}>
               <span className="mono" style={{ fontSize: 10, color: C.muted, border: `1px solid ${C.border}`, borderRadius: 4, padding: "0 4px" }}>{tag}</span>
             </Tooltip>
           )}

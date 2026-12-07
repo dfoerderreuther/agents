@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import pyte
 from ptyprocess import PtyProcess
 
-from . import store, telemetry
+from . import providers, store, telemetry
 from .config import SCROLLBACK_BYTES
 
 BUSY_WINDOW = 2.5  # seconds of recent output that count as "busy"
@@ -292,6 +292,8 @@ class SessionManager:
         return bool(s and s.alive)
 
     def start(self, agent: dict, cols: int = 120, rows: int = 32, env: dict[str, str] | None = None) -> Session:  # noqa: C901
+        if reason := providers.disabled_reason(agent):
+            raise store.StoreError(reason)
         existing = self.sessions.get(agent["id"])
         if existing and existing.alive:
             return existing

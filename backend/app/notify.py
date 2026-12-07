@@ -22,7 +22,7 @@ import time
 
 import httpx
 
-from . import db, store
+from . import db, providers, store
 from .config import PUBLIC_URL
 from .sessions import clean_env, manager
 
@@ -191,7 +191,7 @@ async def check_login() -> dict:
 
 
 async def _remind_login(s: dict) -> None:
-    if login["logged_in"] is not False or not (s["enabled"] and s["login_check"]):
+    if not providers.enabled("claude") or login["logged_in"] is not False or not (s["enabled"] and s["login_check"]):
         return
     every = float(s.get("login_remind_h") or 6) * 3600
     if login["reminded_at"] and time.time() - login["reminded_at"] < every:
@@ -211,7 +211,7 @@ async def monitor() -> None:
         try:
             s = settings()
             await _check_waiting(s)
-            if time.time() >= next_login and s["login_check"]:
+            if time.time() >= next_login and s["login_check"] and providers.enabled("claude"):
                 next_login = time.time() + LOGIN_CHECK_EVERY
                 await check_login()
                 await _remind_login(s)

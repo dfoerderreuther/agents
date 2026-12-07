@@ -24,10 +24,11 @@ import {
   ThunderboltFilled,
   HistoryOutlined,
   RobotOutlined,
+  GithubOutlined,
   ApiOutlined,
   WarningOutlined,
 } from "@ant-design/icons";
-import { api, type Agent, type BoardGroup, type Project, type Trigger, type Usage } from "../lib/api";
+import { api, type Agent, type AssistantProvider, type BoardGroup, type Project, type Trigger, type Usage } from "../lib/api";
 import { signOut, type SessionUser } from "../lib/auth";
 import SettingsPage, { type SettingsSection } from "./SettingsPage";
 import FileBrowser from "./FileBrowser";
@@ -138,10 +139,14 @@ export default function Dashboard({ user, onUserChanged }: Props) {
   const [fsRoot, setFsRoot] = useState("");
   const [view, setViewState] = useState<View>(() => readHash().view);
   const [tab, setTabState] = useState<Tab>(() => readHash().tab);
-  const [editing, setEditing] = useState<Agent | "agent" | "shell" | "openrouter" | null>(null);
+  const [editing, setEditing] = useState<Agent | "agent" | "github" | "shell" | "openrouter" | null>(null);
   // which kinds of agent can be created here (claude login on the server, OpenRouter key)
-  const [providers, setProviders] = useState({ claude: true, openrouter: false });
-  const loadProviders = () => api.me().then((m) => setProviders(m.providers)).catch(() => {});
+  const [providers, setProviders] = useState({ claude: true, github: true, openrouter: false });
+  const [assistantProvider, setAssistantProvider] = useState<AssistantProvider>("claude");
+  const loadProviders = () => api.me().then((m) => {
+    setProviders(m.providers);
+    setAssistantProvider(m.assistant_provider);
+  }).catch(() => {});
   const [editingProject, setEditingProject] = useState<Project | "new" | null>(null);
   const [offline, setOffline] = useState(false);
   const [siderCollapsed, setSiderCollapsedState] = useState(() => localStorage.getItem("agents.sider") === "collapsed");
@@ -182,7 +187,9 @@ export default function Dashboard({ user, onUserChanged }: Props) {
         setOffline(false);
         return;
       }
-      const [a, p, u, t, g] = await Promise.all([api.agents(), api.projects(), api.usage(), api.triggers(), api.groups()]);
+      const [a, p, u, t, g, m] = await Promise.all([api.agents(), api.projects(), api.usage(), api.triggers(), api.groups(), api.me()]);
+      setProviders(m.providers);
+      setAssistantProvider(m.assistant_provider);
       setGroups(g);
       setAgents(a);
       setProjects(p);
@@ -199,6 +206,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
     api.me().then((m) => {
       setFsRoot(m.fs_root);
       setProviders(m.providers);
+      setAssistantProvider(m.assistant_provider);
     }).catch(() => {});
     refresh();
     const t = setInterval(refresh, 2000);
@@ -268,8 +276,10 @@ export default function Dashboard({ user, onUserChanged }: Props) {
         onOpenChange={(open) => open && loadProviders()}
         menu={{
           items: [
-            { key: "agent", icon: <RobotOutlined />, label: "Claude agent", extra: providers.claude ? "terminal or headless" : "claude is not signed in",
+            { key: "agent", icon: <RobotOutlined />, label: "Claude agent", extra: providers.claude ? "terminal or headless" : "disabled or not signed in",
               disabled: !providers.claude, onClick: () => setEditing("agent") },
+            { key: "github", icon: <GithubOutlined />, label: "GitHub Copilot agent", extra: providers.github ? "GitHub Copilot CLI" : "disabled in Settings",
+              disabled: !providers.github, onClick: () => setEditing("github") },
             { key: "openrouter", icon: <ApiOutlined />, label: "OpenRouter agent", extra: providers.openrouter ? "text, image or video" : "needs an API key (Settings)",
               disabled: !providers.openrouter, onClick: () => setEditing("openrouter") },
             { key: "shell", icon: <CodeOutlined />, label: "Shell", extra: "service or job", onClick: () => setEditing("shell") },
@@ -297,7 +307,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
         </>
       }
     >
-      {targetProject && <Button icon={<PlusOutlined />} onClick={() => setEditing("agent")}>New agent</Button>}
+      {newNode()}
     </Empty>
   ) : mode === "board" || !current ? (
     <Board
@@ -629,7 +639,8 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                 ) : current ? (
                   <div className="config-split">
                     <div className={`config-main ${mode === "list" ? "config-main-scroll" : ""}`}>{configView}</div>
-                    <AssistantPanel key={current.id} project={current} available={providers.claude} onChanged={refresh} />
+                    <AssistantPanel key={`${current.id}-${assistantProvider}`} project={current} provider={assistantProvider}
+                      available={providers[assistantProvider]} onChanged={refresh} />
                   </div>
                 ) : configView}
                 </div>

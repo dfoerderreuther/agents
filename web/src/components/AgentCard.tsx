@@ -91,6 +91,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           <span className="path" title={agent.home_dir}>{rel != null ? `./${rel}` : shortPath(agent.home_dir, fsRoot)}</span>
           {agent.kind === "shell" && <Tooltip title={agent.command ? `${isJob ? "Job" : "Service"}: ${agent.command}` : "Shell"}><span>{isJob ? "job" : "shell"}</span></Tooltip>}
           {agent.mode === "headless" && <Tooltip title={`Runs claude -p per prompt · ${agent.permission_mode}${agent.allowed_tools ? ` · ${agent.allowed_tools}` : ""}`}><span>headless</span></Tooltip>}
+          {agent.mode === "github" && <Tooltip title={`Runs GitHub Copilot per prompt · ${agent.permission_mode}`}><span>github</span></Tooltip>}
           {agent.mode === "openrouter" && <Tooltip title={`OpenRouter · writes ${agent.output} to ./${agent.output_folder}`}><span>openrouter · {agent.output}</span></Tooltip>}
           {running && started_at && !headless && <span>up {uptime(started_at)}</span>}
           {t?.model ? <span>{t.model}</span> : agent.model && <span>{agent.model}</span>}

@@ -1,11 +1,12 @@
 export type Status = "stopped" | "idle" | "busy" | "exited";
-/** terminal: claude in a terminal · headless: claude -p per prompt · shell: a plain shell (optional startup command)
+/** terminal: claude in a terminal · headless: claude -p per prompt · github: copilot per prompt · shell: a plain shell (optional startup command)
  *  · openrouter: one OpenRouter API call per prompt (text, image or video, saved as a file) */
-export type AgentMode = "terminal" | "headless" | "shell" | "openrouter";
+export type AgentMode = "terminal" | "headless" | "shell" | "openrouter" | "github";
+export type AssistantProvider = "claude" | "github";
 export type OpenRouterOutput = "text" | "image" | "video";
 
 /** One run per prompt with a transcript instead of a terminal. */
-export const runsPerPrompt = (a: { mode: AgentMode }) => a.mode === "headless" || a.mode === "openrouter";
+export const runsPerPrompt = (a: { mode: AgentMode }) => a.mode === "headless" || a.mode === "openrouter" || a.mode === "github";
 
 /** A way to start a new project (e.g. from a GitHub repository); the assistant then sets it up. */
 export interface Kickstart {
@@ -42,7 +43,7 @@ export interface Transcript {
   session: string | null;
 }
 
-/** A runnable node: an agent (Claude) or a shell. Configured in <project>/.agentsproject/<slug>/. */
+/** A runnable agent or shell. Configured in <project>/.agentsproject/<slug>/. */
 export interface Agent {
   id: string;
   /** Folder name in .agentsproject, derived from the name ("My Ägent" -> my-aegent). */
@@ -66,12 +67,13 @@ export interface Agent {
   board_y: number | null;
   /** Board group; board_x/board_y are relative to the group while set. */
   group_id: string | null;
-  /** "headless": each prompt runs `claude -p`; there is no terminal session. */
+  /** Headless, GitHub and OpenRouter modes use transcripts rather than terminals. */
   mode: AgentMode;
   permission_mode: PermissionMode;
   allowed_tools: string | null;
   keep_conversation: boolean;
   claude_session: string | null;
+  copilot_session: string | null;
   /** Passed as --model unless the command sets one; null = claude's default. */
   model: string | null;
   /** Push notification when waiting for input. "auto": only scheduled or triggered agents. */
@@ -207,13 +209,20 @@ export interface ApiKey {
 }
 
 export interface Settings {
+  agents: AgentSettings;
   ntfy: NtfySettings;
   login: { logged_in: boolean | null; checked_at: number | null; detail: string | null; error: string | null; reminded_at: number | null };
   last_send: { at: number | null; ok: boolean | null; error: string | null };
   openrouter_keys: ApiKey[];
 }
 
-export type SettingsInput = Partial<Omit<NtfySettings, "token_set">> & { token?: string | null };
+export interface AgentSettings {
+  assistant_provider: AssistantProvider;
+  claude_enabled: boolean;
+  github_enabled: boolean;
+}
+
+export type SettingsInput = Partial<Omit<NtfySettings, "token_set">> & { token?: string | null; agents?: Partial<AgentSettings> };
 
 export interface FileEntry {
   name: string;
@@ -351,9 +360,9 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 }
 
 export const api = {
-  me: () => request<{ fs_root: string; shell: string; providers: { claude: boolean; openrouter: boolean }; openrouter_keys: string[] }>("GET", "/api/me"),
+  me: () => request<{ fs_root: string; shell: string; providers: { claude: boolean; github: boolean; openrouter: boolean }; assistant_provider: AssistantProvider; openrouter_keys: string[] }>("GET", "/api/me"),
   assistant: (project: string, after = 0) =>
-    request<{ entries: TranscriptEntry[]; seq: number; runtime: Agent["runtime"] }>("GET", `/api/projects/${project}/assistant?after=${after}`),
+    request<{ entries: TranscriptEntry[]; seq: number; runtime: Agent["runtime"]; provider: AssistantProvider }>("GET", `/api/projects/${project}/assistant?after=${after}`),
   assistantSend: (project: string, text: string) => request<{ ok: boolean }>("POST", `/api/projects/${project}/assistant`, { text }),
   assistantCancel: (project: string) => request<{ ok: boolean }>("POST", `/api/projects/${project}/assistant/cancel`),
   assistantReset: (project: string) => request<{ ok: boolean }>("POST", `/api/projects/${project}/assistant/reset`),

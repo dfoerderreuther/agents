@@ -13,12 +13,12 @@ import hmac
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, field_validator
 
-from . import apikeys, assistant, db, files, git, health, history, inbox, kickstart, notify, store, telemetry, triggers
+from . import apikeys, assistant, db, files, git, health, history, inbox, kickstart, notify, providers, store, telemetry, triggers
 from .auth import require_user, ws_user
 from .config import FS_ROOT
 from .headless import PERMISSION_MODES, build_argv, headless
 
-RUNNER_MODES = ("headless", "openrouter")  # one run per prompt, transcript instead of a terminal
+RUNNER_MODES = ("headless", "openrouter", "github")
 from .scheduler import last_runs, next_run, run_prompt, scheduler, sync_schedules, validate_cron
 from .sessions import manager
 
@@ -49,7 +49,7 @@ async def lifespan(_: FastAPI):
     scheduler.start()
     sync_schedules()
     for node in store.list_agents():
-        if node["autostart"] and node["mode"] not in RUNNER_MODES and not store.project_paused(node) and Path(node["home_dir"]).is_dir():
+        if node["autostart"] and node["mode"] not in RUNNER_MODES and not providers.disabled_reason(node) and not store.project_paused(node) and Path(node["home_dir"]).is_dir():
             history.expect(node["id"], "autostart")
             manager.start(node)
     tasks = [asyncio.create_task(c) for c in (triggers.watch_monitor(), notify.monitor(), inbox.monitor(), health.monitor(), _poll_store())]
@@ -146,7 +146,7 @@ class AgentCreate(NodeBase):
     create_home: bool = False
     command: str = "claude"
     autostart: bool = False
-    mode: Literal["terminal", "headless", "shell", "openrouter"] = "terminal"
+    mode: Literal["terminal", "headless", "shell", "openrouter", "github"] = "terminal"
     output: Literal["text", "image", "video"] = "text"  # openrouter nodes
     system: str | None = PROMPT  # system.md
     output_folder: str = Field(default="output", max_length=200)
@@ -178,7 +178,7 @@ class AgentUpdate(NodeBase):
     board_x: float | None = None
     board_y: float | None = None
     group_id: str | None = None
-    mode: Literal["terminal", "headless", "shell", "openrouter"] | None = None
+    mode: Literal["terminal", "headless", "shell", "openrouter", "github"] | None = None
     output: Literal["text", "image", "video"] | None = None
     system: str | None = PROMPT
     greet: bool | None = None
@@ -369,7 +369,7 @@ def check_headless(node: dict) -> None:
         folder = (node.get("output_folder") or "").strip()
         if folder.startswith("/") or ".." in Path(folder).parts:
             raise HTTPException(400, "The output folder must be a folder inside the working folder")
-    if node.get("mode") == "headless":
+    if node.get("mode") in ("headless", "github"):
         try:
             build_argv(node, None, None)
         except ValueError as e:
@@ -381,8 +381,10 @@ def check_headless(node: dict) -> None:
 async def me(user: dict = Depends(require_user)):
     # Which kinds of agent can be created: Claude needs a claude login on this machine,
     # OpenRouter an API key. Unknown (not checked yet) counts as available.
-    providers = {"claude": notify.login["logged_in"] is not False, "openrouter": apikeys.available()}
-    return {"user": user, "fs_root": str(FS_ROOT), "shell": os.environ.get("SHELL", "/bin/zsh"), "providers": providers,
+    available = {"claude": providers.enabled("claude") and notify.login["logged_in"] is not False,
+                 "github": providers.enabled("github"), "openrouter": apikeys.available()}
+    return {"user": user, "fs_root": str(FS_ROOT), "shell": os.environ.get("SHELL", "/bin/zsh"), "providers": available,
+            "assistant_provider": providers.settings()["assistant_provider"],
             "openrouter_keys": [k["name"] for k in apikeys.public()]}  # names only, for node config
 
 
@@ -415,6 +417,10 @@ async def list_agents(_: dict = Depends(require_user)):
 @app.post("/api/agents", status_code=201)
 async def create_agent(body: AgentCreate, _: dict = Depends(require_user)):
     data = body.model_dump()
+    if data["mode"] == "github" and "command" not in body.model_fields_set:
+        data["command"] = "copilot"
+    if reason := providers.disabled_reason(data):
+        raise HTTPException(400, reason)
     data["home_dir"] = resolve_home(data["home_dir"], data["project_id"], data.pop("create_home"))
     check_headless(data)
     node = store.create_node(data["project_id"], "shell" if data["mode"] == "shell" else "agent", data)
@@ -440,6 +446,11 @@ async def update_agent(agent_id: str, body: AgentUpdate, _: dict = Depends(requi
         raise HTTPException(400, "Group not found")
     if "mode" in data and (data["mode"] == "shell") != (current["mode"] == "shell"):
         raise HTTPException(400, "A node can't switch between agent and shell; create a new node instead")
+    if data.get("mode") and data["mode"] != current["mode"]:
+        if "github" in (data["mode"], current["mode"]):
+            raise HTTPException(400, "Create a separate node to switch between GitHub Copilot and other providers")
+        if reason := providers.disabled_reason(current | data):
+            raise HTTPException(400, reason)
     check_headless(current | data)
     if data.get("mode") in RUNNER_MODES and current["mode"] not in RUNNER_MODES:
         await manager.stop(agent_id)  # the terminal session is not used any more
@@ -527,7 +538,8 @@ def _assistant_project(project_id: str) -> dict:
 async def assistant_transcript(project_id: str, after: int = 0, user: dict = Depends(require_user)):
     _assistant_project(project_id)
     r = assistant.runner(user["id"], project_id)
-    return {"entries": r.since(after), "seq": r.seq, "runtime": r.runtime()}
+    return {"entries": r.since(after), "seq": r.seq, "runtime": r.runtime(),
+            "provider": providers.settings()["assistant_provider"]}
 
 
 @app.post("/api/projects/{project_id}/assistant")
@@ -535,7 +547,10 @@ async def assistant_send(project_id: str, body: PromptIn, user: dict = Depends(r
     _assistant_project(project_id)
     if not (body.text or "").strip():
         raise HTTPException(400, "Empty message")
-    task = asyncio.create_task(assistant.send(user["id"], project_id, body.text.strip()))
+    provider = providers.settings()["assistant_provider"]
+    if not providers.enabled(provider):
+        raise HTTPException(400, f"The {provider} assistant is disabled in Settings → Agents")
+    task = asyncio.create_task(assistant.send(user["id"], project_id, body.text.strip(), provider=provider))
     _background.add(task)
     task.add_done_callback(_background.discard)
     return {"ok": True}
@@ -563,7 +578,7 @@ async def transcript(agent_id: str, after: int = 0, _: dict = Depends(require_us
     agent = get_or_404(agent_id)
     runner = headless.get(agent_id)
     return {"entries": runner.since(after), "seq": runner.seq, "runtime": runner.runtime(),
-            "last_run": last_runs.get(agent_id), "session": agent["claude_session"]}
+            "last_run": last_runs.get(agent_id), "session": agent.get("copilot_session" if agent["mode"] == "github" else "claude_session")}
 
 
 @app.post("/api/agents/{agent_id}/cancel")
@@ -576,8 +591,8 @@ async def cancel_run(agent_id: str, _: dict = Depends(require_user)):
 @app.post("/api/agents/{agent_id}/new-conversation")
 async def new_conversation(agent_id: str, _: dict = Depends(require_user)):
     """Forget the Claude session: the next run starts fresh. The transcript gets a marker."""
-    get_or_404(agent_id)
-    store.set_claude_session(agent_id, None)
+    agent = get_or_404(agent_id)
+    store.set_session(agent_id, None, "copilot_session" if agent["mode"] == "github" else "claude_session")
     headless.get(agent_id).add("info", text="New conversation: the next prompt starts fresh")
     return {"ok": True}
 
@@ -589,7 +604,14 @@ async def require_admin(user: dict = Depends(require_user)) -> dict:
     return user
 
 
+class AgentSettings(BaseModel):
+    assistant_provider: Literal["claude", "github"] | None = None
+    claude_enabled: bool | None = None
+    github_enabled: bool | None = None
+
+
 class NtfySettings(BaseModel):
+    agents: AgentSettings | None = None
     enabled: bool | None = None
     server: str | None = Field(default=None, max_length=300, pattern=r"^https?://")
     topic: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
@@ -606,7 +628,7 @@ class NtfySettings(BaseModel):
 
 def _settings_out() -> dict:
     return {"ntfy": notify.public_settings(), "login": notify.login, "last_send": notify.last_send,
-            "openrouter_keys": apikeys.public()}
+            "openrouter_keys": apikeys.public(), "agents": providers.settings()}
 
 
 @app.get("/api/settings")
@@ -616,7 +638,10 @@ async def get_settings(_: dict = Depends(require_admin)):
 
 @app.put("/api/settings")
 async def put_settings(body: NtfySettings, _: dict = Depends(require_admin)):
-    notify.save_settings(body.model_dump(exclude_unset=True))
+    data = body.model_dump(exclude_unset=True)
+    if agents := data.pop("agents", None):
+        providers.save(agents)
+    notify.save_settings(data)
     return _settings_out()
 
 

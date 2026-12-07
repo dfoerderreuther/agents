@@ -31,7 +31,7 @@ TOKEN_FILE = Path(os.environ.get("AGENTS_MCP_TOKEN_FILE") or BACKEND / ".runtime
 server = MCPServer(
     "agents",
     instructions=(
-        "Configuration of the agents console. A project has nodes (Claude agents, OpenRouter agents, "
+        "Configuration of the agents console. A project has nodes (Claude agents, GitHub Copilot agents, OpenRouter agents, "
         "shell jobs and services) and triggers (after a node finishes, on a schedule, when files change, "
         "when an inbox item arrives) that prompt or start target nodes. Start with list_projects and "
         "get_project. Refer to nodes and triggers by name or id."
@@ -122,7 +122,7 @@ def _node_out(n: dict, project_folder: str | None = None) -> dict:
     else:
         out |= {"model": n.get("model"), "command": n.get("command"), "system": n.get("system") or "", "greet": n.get("greet", False),
                 "show_tab": n.get("show_tab", False)}
-        if n["mode"] == "headless":
+        if n["mode"] in ("headless", "github"):
             out |= {"permission_mode": n.get("permission_mode"), "allowed_tools": n.get("allowed_tools")}
     return out
 
@@ -218,13 +218,14 @@ async def preview_trigger_prompt(project: str, prompt: str, when: Literal["after
 
 
 # --- change ----------------------------------------------------------------------------
-NodeType = Literal["claude", "claude_headless", "openrouter", "shell_job", "shell_service"]
+NodeType = Literal["claude", "claude_headless", "github", "openrouter", "shell_job", "shell_service"]
 
 
 def _mode_fields(type_: NodeType) -> dict:
     return {
         "claude": {"mode": "terminal", "run": None},
         "claude_headless": {"mode": "headless", "run": None},
+        "github": {"mode": "github", "run": None, "command": "copilot"},
         "openrouter": {"mode": "openrouter", "run": None, "command": ""},
         "shell_job": {"mode": "shell", "run": "job"},
         "shell_service": {"mode": "shell", "run": "service"},
@@ -259,7 +260,8 @@ async def create_node(
     y: float | None = None,
 ) -> dict:
     """Create a node.
-    type: claude (live terminal session), claude_headless (claude -p per prompt), openrouter (one
+    type: claude (live terminal session), claude_headless (claude -p per prompt), github (GitHub Copilot CLI
+    per prompt with a transcript and optional conversation reuse), openrouter (one
     OpenRouter generation per prompt: needs model and output; system = system prompt, prompt = user
     prompt), shell_job (runs command once per trigger), shell_service (keeps running, e.g. a server).
     prompt: the node's prompt.md (what it does when run). system: for Claude agents the intro (system.md),
@@ -268,7 +270,11 @@ async def create_node(
     conversation itself when its session starts (with an intro: greets and asks; without: prompt.md is the
     first message). show_tab: a Claude agent people talk to (e.g. a change-request interviewer) gets its own
     project tab next to Inbox. model: Claude alias (opus, sonnet, haiku) or
-    an OpenRouter model id (see list_openrouter_models). command: shell command / claude command line.
+    a Copilot model id (empty uses its configured default), or an OpenRouter model id (see list_openrouter_models).
+    GitHub permissions: acceptEdits allows file writes, auto uses assisted approval, dontAsk allows only
+    read-only and listed tools, plan uses plan mode, bypassPermissions allows all. allowed_tools: one
+    native Copilot rule per line (e.g. shell(npm test)); Claude uses space-separated rules.
+    command: shell command / CLI command line.
     workdir: subfolder of the project folder (created if missing); default the project folder.
     x, y: board position; default right of the existing nodes."""
     p = await _project(project)
@@ -280,6 +286,8 @@ async def create_node(
         "duration": duration, "permission_mode": permission_mode, "allowed_tools": allowed_tools, "color": color,
         "greet": greet, "show_tab": show_tab, "board_x": x, "board_y": y,
     }) | _mode_fields(type)
+    if command is not None:
+        body["command"] = command
     if type.startswith("shell") and command is None:
         body["command"] = ""
     if workdir and workdir.strip("./"):
@@ -438,7 +446,7 @@ async def auto_layout(project: str) -> str:
 async def stop_node(node: str, project: str | None = None) -> str:
     """Stop a node's session (terminal agents, shells) or cancel its current run (headless, OpenRouter)."""
     n = await _node(node, project)
-    if n["mode"] in ("headless", "openrouter"):
+    if n["mode"] in ("headless", "openrouter", "github"):
         await _call("POST", f"/api/agents/{n['id']}/cancel")
         return f"Cancelled the run of {n['name']}"
     await _call("POST", f"/api/agents/{n['id']}/stop")

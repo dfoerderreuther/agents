@@ -235,9 +235,10 @@ def _load_node(project: dict, d: Path) -> dict:
         "color": str(cfg.get("color") or "#7c9cff"),
         "workdir": workdir,
         "home_dir": str(home),
-        "command": str(cfg.get("command") if cfg.get("command") is not None else ("" if kind == "shell" else "claude")),
+        "command": str(cfg.get("command") if cfg.get("command") is not None else ("" if kind == "shell" else "copilot" if cfg.get("mode") == "github" else "claude")),
         "autostart": _bool(cfg.get("autostart")),
         "claude_session": db.get_state(node_id, "claude_session"),
+        "copilot_session": db.get_state(node_id, "copilot_session"),
     }
     if kind == "shell":
         run = cfg.get("run") or "service"
@@ -264,7 +265,7 @@ def _load_node(project: dict, d: Path) -> dict:
             "notify_input": cfg.get("notify_input") if cfg.get("notify_input") in ("auto", "on", "off") else "auto",
         }
     return node | {
-        "mode": mode if mode in ("terminal", "headless") else "terminal",
+        "mode": mode if mode in ("terminal", "headless", "github") else "terminal",
         "run": None,
         "model": cfg.get("model") or None,
         "permission_mode": cfg.get("permission_mode") or "acceptEdits",
@@ -508,7 +509,7 @@ def _config_of(p: dict, n: dict) -> dict:
     else:
         for k in _AGENT_KEYS:
             cfg[k] = n.get(k)
-        if cfg.get("mode") != "headless":  # headless-only settings
+        if cfg.get("mode") not in ("headless", "github"):
             for k in ("permission_mode", "allowed_tools", "keep_conversation"):
                 cfg.pop(k, None)
         else:
@@ -642,6 +643,7 @@ def delete_node(node_id: str) -> None:
             t["target_ids"] = [x for x in t.get("target_ids") or [] if x != node_id]
             _save_node_config(p, t)
     db.set_state(node_id, "claude_session", None)
+    db.set_state(node_id, "copilot_session", None)
     _reload(cur["project_id"])
 
 
@@ -658,10 +660,14 @@ def reorder_nodes(ids: list[str]) -> None:
 
 
 def set_claude_session(node_id: str, session: str | None) -> None:
-    db.set_state(node_id, "claude_session", session)
+    set_session(node_id, session)
+
+
+def set_session(node_id: str, session: str | None, key: str = "claude_session") -> None:
+    db.set_state(node_id, key, session)
     for p in _projects.values():
         if node_id in p["_nodes"]:
-            p["_nodes"][node_id]["claude_session"] = session
+            p["_nodes"][node_id][key] = session
 
 
 # --- auto layout -----------------------------------------------------------------------

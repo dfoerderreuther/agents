@@ -92,7 +92,7 @@ export default function Transcript({ agent, onChange }: Props) {
           <div className="term-empty">
             <div>
               <div className="mono" style={{ color: "#c3c8d3", marginBottom: 6 }}>
-                <span style={{ color: agent.color }}>{openrouter ? "▸" : "$"}</span> {openrouter ? agent.model ?? "no model" : "claude -p"}
+                <span style={{ color: agent.color }}>{openrouter ? "▸" : "$"}</span> {openrouter ? agent.model ?? "no model" : agent.mode === "github" ? "copilot -p" : "claude -p"}
               </div>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {openrouter

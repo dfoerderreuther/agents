@@ -1,12 +1,12 @@
 # agents
 
-A web console for running Claude Code sessions and shell jobs on this machine, organised into
+A web console for running Claude Code, GitHub Copilot agents and shell jobs on this machine, organised into
 projects and wired together with triggers.
 
 - **Projects** are folders. Their configuration lives in the folder itself, in `.agentsproject/`
   (YAML and markdown), so it can be versioned with the project and edited by hand.
-- **Nodes** belong to a project: **agents** (Claude in a live terminal, or headless `claude -p`
-  per prompt), **shells** (a *service* such as a dev server, or a *job* that runs a command and
+- **Nodes** belong to a project: **agents** (Claude in a live terminal, headless `claude -p`,
+  or GitHub Copilot CLI per prompt), **shells** (a *service* such as a dev server, or a *job* that runs a command and
   finishes) and **triggers**.
 - **Triggers** are nodes of their own: one source, n targets. They fire *after* a node finishes,
   on a cron *schedule*, when files in the project are *watched* and change, or when an item lands in
@@ -30,7 +30,8 @@ backend ── ntfy (optional) ─► your phone
 
 ## Run
 
-Requires Node 22+, [uv](https://docs.astral.sh/uv/) and the `claude` CLI on your PATH.
+Requires Node 22+, [uv](https://docs.astral.sh/uv/) and the `claude` and/or `copilot` CLI on your PATH,
+signed in for the providers you use.
 
 ```bash
 npm install && npm run setup   # installs auth, web and backend dependencies
@@ -259,14 +260,38 @@ and *New conversation*.
 - Headless runs don't report the 5h/7d usage figures (the status line only runs interactively).
   They are still counted in the account-wide figures the next terminal agent reports.
 
+## GitHub Copilot agents
+
+**New node → GitHub Copilot agent** creates a transcript-based agent using the installed `copilot` CLI
+and its local login (`copilot login` on the host). Claude and GitHub nodes can coexist in a project
+and use the same prompts, schedules and triggers.
+
+- **Command** starts with `copilot`; the app supplies the prompt, JSON output format and session flags.
+  Leave **Model** empty to use Copilot's configured default, or enter a Copilot model ID.
+- **Intro** (`system.md`) is prepended as instructions to every prompt. **Keep the conversation**
+  resumes the same Copilot session; **New conversation** makes the next run start fresh.
+- **Permissions** use native Copilot rules, one per line under **Also allow**, e.g. `shell(npm test)`.
+  *Accept edits* allows reads and file writes; *Assisted approval* uses Copilot's safety judge;
+  *Only listed tools* allows reads and explicit rules; *Plan only* selects plan mode and denies
+  shell/file-write tools; *Allow all* permits tools, paths and URLs, subject to organization policy.
+- Replies, tool calls, errors and duration appear in the transcript. Runs can be cancelled.
+  GitHub runs do not report Claude subscription usage or a dollar cost.
+
+Admins choose **Settings → Agents → Configuration assistant**: **Claude** (the existing default)
+or **GitHub Copilot**. The **Enable Claude agents** and **Enable GitHub Copilot agents** switches both
+default to on. Disabling a provider blocks new nodes and new runs (manual, scheduled and triggered),
+including its configuration assistant, without removing nodes or stopping work already running.
+The selected assistant is unavailable if its provider is disabled.
+
 ## Assistant and MCP server
 
-The **Configuration** tab has a chat panel on the right (collapsible): ask Claude about the project
+The **Configuration** tab has a chat panel on the right (collapsible): ask the selected assistant about the project
 or have it set things up ("add a schedule that runs report every weekday at 8:00", "connect names to a
 new OpenRouter image node"). Changes appear on the board while it works. Each message runs `claude -p`
-in the project folder with only the agents MCP server and read-only file tools (Read, Glob, Grep): it
+or `copilot -p` in the project folder with only the agents MCP server and read-only file tools: it
 can read the project and change the configuration through the API, but not edit files or run
-commands. One conversation per user and project; **+** starts a new one. Needs the claude login.
+commands. Conversations are separate per user, project and provider; switching back restores that
+provider's chat. **+** starts a new one. Requires the selected CLI's local login.
 
 The MCP server (`backend/app/mcp_server.py`, stdio) has tools to list and read projects, create,
 change, delete and run nodes and triggers, auto layout the board, fire triggers, read history and transcripts, preview
@@ -406,7 +431,7 @@ listed on the left:
 
 - *Your account*: **Profile** (display name) and **Password and sessions** (change password, sign
   out all other sessions).
-- *Administration* (admins only): **Notifications**, **API keys**, **Claude login** and **Users**
+- *Administration* (admins only): **Notifications**, **API keys**, **Agents**, **Claude login** and **Users**
   (add, set temporary password, change role, block, delete).
 
 Each section saves on its own.

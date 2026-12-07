@@ -13,7 +13,7 @@ import time
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from . import history, store
+from . import history, providers, store
 from .sessions import manager
 
 log = logging.getLogger("agents.scheduler")
@@ -89,6 +89,8 @@ async def run_prompt(node_id: str, text: str | None = None, source: str = "manua
             return _record(node_id, source, "skipped: node deleted")
         if source not in ("manual", "typed") and store.project_paused(node):
             return _record(node_id, source, "skipped: project paused")
+        if reason := providers.disabled_reason(node):
+            return _record(node_id, source, f"skipped: {reason}")
         history.expect(node_id, source)
         if node["mode"] == "shell":
             return _record(node_id, source, await _run_shell(node, env))
@@ -98,7 +100,7 @@ async def run_prompt(node_id: str, text: str | None = None, source: str = "manua
         elif not prompt:
             return _record(node_id, source, "skipped: empty prompt (the node has no prompt.md)")
 
-        if node["mode"] == "headless":
+        if node["mode"] in ("headless", "github"):
             from .headless import headless
             _record(node_id, source, "running")
             return _record(node_id, source, await headless.get(node_id).run(node, prompt, source), ran=True)
