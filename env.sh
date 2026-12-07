@@ -1,5 +1,5 @@
 # Sourced by start.sh / stop.sh: ports and public URL from .env, with defaults.
-_env_get() { [[ -f .env ]] && sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1/p" .env | tail -n1; }
+_env_get() { if [[ -f .env ]]; then sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1/p" .env | tail -n1; fi; }
 WEB_PORT=${WEB_PORT:-$(_env_get WEB_PORT)};             WEB_PORT=${WEB_PORT:-8700}
 AGENTS_API_PORT=${AGENTS_API_PORT:-$(_env_get AGENTS_API_PORT)}; AGENTS_API_PORT=${AGENTS_API_PORT:-8710}
 AUTH_PORT=${AUTH_PORT:-$(_env_get AUTH_PORT)};          AUTH_PORT=${AUTH_PORT:-8711}
