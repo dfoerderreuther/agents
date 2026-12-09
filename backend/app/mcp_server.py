@@ -137,6 +137,8 @@ def _trigger_out(t: dict, names: dict[str, str]) -> dict:
         out["pattern"] = t.get("pattern") or ""
     if t["when"] == "schedule":
         out |= {"cron": t.get("cron"), "next_run": t.get("next_run")}
+    if t.get("to_inbox"):
+        out |= {"to_inbox": t["to_inbox"], "targets": []}
     if t.get("last_fired"):
         out["last_fired"] = t["last_fired"]
     return out
@@ -374,6 +376,39 @@ async def create_trigger(
             x, y = await _free_spot(p["id"])
     body = _clean({"project_id": p["id"], "when": when, "target_ids": target_ids, "source_id": source_id, "pattern": pattern,
                    "cron": cron, "prompt": prompt, "name": name, "enabled": enabled, "board_x": x, "board_y": y})
+    t = await _call("POST", "/api/triggers", body)
+    return _trigger_out(t, {n["id"]: n["name"] for n in nodes})
+
+
+@server.tool()
+async def create_to_inbox(
+    project: str,
+    source: str,
+    item_type: str,
+    actions: list[dict] | None = None,
+    pattern: str = "*.md",
+    name: str | None = None,
+    x: float | None = None,
+    y: float | None = None,
+) -> dict:
+    """Create a "To inbox" node: after the source node finishes, each file it created or changed that
+    matches pattern becomes an inbox item of item_type, for a person to review. It is an end node (no
+    targets). actions: what the reviewer can do with an item, e.g.
+    [{"name": "Approve", "folder": "inbox/approved"}, {"name": "Move to backlog", "folder": "backlog"}];
+    each moves the file to its folder (a watch trigger on that folder can start follow-up work).
+    Prefer this over telling an agent to write into the inbox folder itself."""
+    p = await _project(project)
+    nodes = [n for n in await _call("GET", "/api/agents") if n["project_id"] == p["id"]]
+    src = _match(nodes, source, "node")
+    if x is None or y is None:
+        if src.get("board_x") is not None:
+            x, y = src["board_x"] + 300, src["board_y"] + 20
+        else:
+            x, y = await _free_spot(p["id"])
+    acts = [{"name": str(a.get("name", "")), "folder": str(a.get("folder", ""))} for a in (actions or [])] or [
+        {"name": "Approve", "folder": "inbox/approved"}, {"name": "Reject", "folder": "inbox/rejected"}]
+    body = _clean({"project_id": p["id"], "when": "after", "source_id": src["id"], "target_ids": [], "pattern": pattern,
+                   "name": name, "to_inbox": {"type": item_type, "actions": acts}, "board_x": x, "board_y": y})
     t = await _call("POST", "/api/triggers", body)
     return _trigger_out(t, {n["id"]: n["name"] for n in nodes})
 

@@ -231,6 +231,7 @@ def _load_node(project: dict, d: Path) -> dict:
             "pattern": str(cfg.get("pattern") or ""),
             "cron": str(cfg.get("cron") or ""),
             "enabled": _bool(cfg.get("enabled"), True),
+            "to_inbox": _to_inbox(cfg.get("to_inbox")) if when == "after" else None,
         }
     workdir = str(cfg.get("workdir") or ".").strip("/") or "."
     home = (Path(project["folder"]) / workdir).resolve() if workdir != "." else Path(project["folder"])
@@ -335,6 +336,15 @@ def _int(v, default: int) -> int:
         return max(1, min(int(v), 1440))
     except (TypeError, ValueError):
         return default
+
+
+def _to_inbox(raw) -> dict | None:
+    """A "To inbox" node: the item type it files documents as, and that type's actions."""
+    if not isinstance(raw, dict) or not str(raw.get("type") or "").strip():
+        return None
+    actions = [a for a in (raw.get("actions") or []) if isinstance(a, dict) and a.get("name") and a.get("folder")]
+    return {"type": str(raw["type"]).strip(),
+            "actions": [{"name": str(a["name"]), "folder": str(a["folder"]).strip("/")} for a in actions]}
 
 
 def _inbox_types(raw) -> list[dict]:
@@ -499,7 +509,10 @@ def _config_of(p: dict, n: dict) -> dict:
             cfg["pattern"] = n["pattern"]
         if n["when"] == "schedule":
             cfg["cron"] = n.get("cron") or ""
-        cfg["targets"] = [slug_of[t] for t in n.get("target_ids") or [] if t in slug_of]
+        if n.get("to_inbox") and n["when"] == "after":
+            cfg["to_inbox"] = n["to_inbox"]  # an end node: files go into the inbox, no targets
+        else:
+            cfg["targets"] = [slug_of[t] for t in n.get("target_ids") or [] if t in slug_of]
         cfg["enabled"] = bool(n.get("enabled", True))
         return {k: v for k, v in cfg.items() if v is not None}
     for k in _RUNNABLE_KEYS:
@@ -562,7 +575,8 @@ def create_node(project_id: str, kind: str, data: dict) -> dict:
     if kind == "trigger":
         n |= {"name": data.get("name") or "trigger", "color": data.get("color"), "when": data.get("when") or "after",
               "source_id": data.get("source_id"), "target_ids": list(data.get("target_ids") or []),
-              "pattern": data.get("pattern") or "", "cron": data.get("cron") or "", "enabled": data.get("enabled", True)}
+              "pattern": data.get("pattern") or "", "cron": data.get("cron") or "", "enabled": data.get("enabled", True),
+              "to_inbox": data.get("to_inbox")}
     else:
         n |= {k: data.get(k) for k in (*_RUNNABLE_KEYS, *_AGENT_KEYS, *_OPENROUTER_KEYS, "run")}
         n["workdir"] = _workdir_of(p, data.get("home_dir"))
@@ -589,7 +603,7 @@ def update_node(node_id: str, data: dict) -> dict:
     data = {k: v for k, v in data.items() if k not in layout_keys}
     if "home_dir" in data:
         data["workdir"] = _workdir_of(p, data.pop("home_dir"))
-    keys = (*_TRIGGER_KEYS, "source_id", "target_ids") if n["kind"] == "trigger" else (*_RUNNABLE_KEYS, *_AGENT_KEYS, *_OPENROUTER_KEYS, "run")
+    keys = (*_TRIGGER_KEYS, "source_id", "target_ids", "to_inbox") if n["kind"] == "trigger" else (*_RUNNABLE_KEYS, *_AGENT_KEYS, *_OPENROUTER_KEYS, "run")
     config_changed = any(k in data and data[k] != n.get(k) for k in keys)
     for k in keys:
         if k in data:
@@ -669,6 +683,16 @@ def set_claude_session(node_id: str, session: str | None) -> None:
 
 def _session_path(project: dict, node_id: str) -> Path:
     return _apdir(project["folder"]) / ".runtime" / "conversations" / f"{node_id}.yaml"
+
+
+def runtime_dir(project: dict) -> Path:
+    """.agentsproject/.runtime: run state, kept out of git."""
+    root = _apdir(project["folder"])
+    gi = root / ".gitignore"
+    text = _read_text(gi)
+    if ".runtime/" not in text.splitlines():
+        _write(gi, text + ("" if not text or text.endswith("\n") else "\n") + ".runtime/\n")
+    return root / ".runtime"
 
 
 def session_state(project: dict, node_id: str) -> dict:

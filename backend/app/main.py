@@ -198,6 +198,12 @@ class AgentUpdate(NodeBase):
     model: str | None = MODEL
 
 
+class ToInbox(BaseModel):
+    """A "To inbox" node: files the source's matching documents into the inbox as this item type."""
+    type: str = Field(min_length=1, max_length=40)
+    actions: list["InboxAction"] = Field(default_factory=list, max_length=12)
+
+
 class TriggerCreate(NodeBase):
     project_id: str
     name: str | None = Field(default=None, max_length=60)
@@ -209,6 +215,7 @@ class TriggerCreate(NodeBase):
     cron: str = Field(default="", max_length=100)
     prompt: str | None = PROMPT
     enabled: bool = True
+    to_inbox: ToInbox | None = None
     board_x: float | None = None
     board_y: float | None = None
 
@@ -223,6 +230,7 @@ class TriggerUpdate(NodeBase):
     cron: str | None = Field(default=None, max_length=100)
     prompt: str | None = PROMPT
     enabled: bool | None = None
+    to_inbox: ToInbox | None = None
     board_x: float | None = None
     board_y: float | None = None
     group_id: str | None = None
@@ -231,6 +239,11 @@ class TriggerUpdate(NodeBase):
 class InboxAction(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     folder: str = Field(min_length=1, max_length=300)
+
+
+ToInbox.model_rebuild()
+TriggerCreate.model_rebuild()
+TriggerUpdate.model_rebuild()
 
 
 class InboxType(BaseModel):
@@ -782,6 +795,29 @@ def _trigger_out(t: dict) -> dict:
     return t | {"last_fired": triggers.last_fired.get(t["id"]), "next_run": next_run(t["id"]), "health": health.for_node(t["id"])}
 
 
+def _clean_to_inbox(ti: dict, project_id: str, self_id: str | None = None) -> dict:
+    project = store.get_project(project_id) or {}
+    inbox_folder = (project.get("inbox") or {}).get("folder", "inbox/open")
+    tname = ti["type"].strip()
+    if not tname or "/" in tname:
+        raise HTTPException(400, "The item type needs a name without '/', e.g. change-request")
+    other = next((x for x in store.list_triggers() if x["project_id"] == project_id and x["id"] != self_id
+                  and (x.get("to_inbox") or {}).get("type", "").lower() == tname.lower()), None)
+    if other:
+        raise HTTPException(400, f"'{other['name']}' already files items as {tname}: pick another type name")
+    names, actions = set(), []
+    for a in ti.get("actions") or []:
+        name = a["name"].strip()
+        if not name or name.lower() in names:
+            raise HTTPException(400, f"Action names must be unique and not empty ({name!r})")
+        names.add(name.lower())
+        folder = _clean_rel(a["folder"], f"The folder of '{name}'")
+        if folder == inbox_folder:
+            raise HTTPException(400, f"'{name}' must move items out of the inbox folder")
+        actions.append({"name": name, "folder": folder})
+    return {"type": tname, "actions": actions}
+
+
 def _check_trigger(t: dict) -> None:
     """References must be runnable nodes of the trigger's project."""
     def runnable(node_id: str, what: str) -> dict:
@@ -796,6 +832,13 @@ def _check_trigger(t: dict) -> None:
         runnable(t["source_id"], "source")
         if t["source_id"] in t["target_ids"]:
             raise HTTPException(400, "A node can't trigger itself")
+    if t.get("to_inbox"):
+        if t["when"] != "after":
+            raise HTTPException(400, "A To inbox node follows a node: it is an 'after' trigger")
+        if not (t.get("pattern") or "").strip():
+            raise HTTPException(400, "A To inbox node needs a file pattern, e.g. *.md or out/*.md")
+        t["target_ids"] = []  # an end node
+        t["to_inbox"] = _clean_to_inbox(t["to_inbox"], t["project_id"], t.get("id"))
     for tid in t["target_ids"]:
         runnable(tid, "target")
     if t["when"] == "schedule":
@@ -822,6 +865,8 @@ async def create_trigger(body: TriggerCreate, _: dict = Depends(require_user)):
     if data["when"] != "after":
         data["source_id"] = None
     _check_trigger(data)
+    if not data.get("name") and data.get("to_inbox"):
+        data["name"] = f"To inbox: {data['to_inbox']['type']}"
     if not data.get("name"):
         src = store.get_agent(data["source_id"]) if data["source_id"] else None
         tgt = store.get_agent(data["target_ids"][0]) if data["target_ids"] else None
@@ -846,6 +891,8 @@ async def update_trigger(trigger_id: str, body: TriggerUpdate, _: dict = Depends
         raise HTTPException(400, "Group not found")
     if set(data) - {"board_x", "board_y", "group_id"}:
         _check_trigger(merged)
+        if merged.get("to_inbox"):
+            data["to_inbox"], data["target_ids"] = merged["to_inbox"], []
     return _trigger_out(store.update_node(trigger_id, data))
 
 

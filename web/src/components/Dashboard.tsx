@@ -33,6 +33,7 @@ import { signOut, type SessionUser } from "../lib/auth";
 import SettingsPage, { type SettingsSection } from "./SettingsPage";
 import FileBrowser from "./FileBrowser";
 import ProjectOverview from "./ProjectOverview";
+import ToInboxDialog from "./ToInboxDialog";
 import { shortPath } from "../lib/format";
 import { C } from "../theme";
 import AgentCard from "./AgentCard";
@@ -141,6 +142,12 @@ export default function Dashboard({ user, onUserChanged }: Props) {
   const [view, setViewState] = useState<View>(() => readHash().view);
   const [tab, setTabState] = useState<Tab>(() => readHash().tab);
   const [editing, setEditing] = useState<Agent | "agent" | "github" | "shell" | "openrouter" | null>(null);
+  // a new node started by dropping a connection on empty board: where it goes, what it connects to
+  const [newFrom, setNewFrom] = useState<{ id: string; kind: "node" | "trigger"; at: { x: number; y: number } } | null>(null);
+  const [connectMenu, setConnectMenu] = useState<{ id: string; kind: "node" | "trigger"; at: { x: number; y: number }; screen: { x: number; y: number } } | null>(null);
+  const [toInboxEdit, setToInboxEdit] = useState<{ trigger?: Trigger; projectId: string; initial?: { source_id?: string; board_x?: number; board_y?: number } } | null>(null);
+  const openTrigger = (t: Trigger) =>
+    t.to_inbox ? setToInboxEdit({ trigger: t, projectId: t.project_id }) : setTriggerEdit({ trigger: t, projectId: t.project_id });
   // which kinds of agent can be created here (claude login on the server, OpenRouter key)
   const [providers, setProviders] = useState({ claude: true, github: true, openrouter: false });
   const [assistantProvider, setAssistantProvider] = useState<AssistantProvider>("claude");
@@ -286,6 +293,8 @@ export default function Dashboard({ user, onUserChanged }: Props) {
             { key: "shell", icon: <CodeOutlined />, label: "Shell", extra: "service or job", onClick: () => setEditing("shell") },
             { key: "trigger", icon: <ThunderboltFilled />, label: "Trigger", extra: "after, schedule, watch, inbox",
               onClick: () => setTriggerEdit({ projectId: targetProject.id }) },
+            { key: "to_inbox", icon: <InboxOutlined />, label: "To inbox", extra: "a node's documents for review",
+              onClick: () => setToInboxEdit({ projectId: targetProject.id }) },
           ],
         }}
       >
@@ -323,7 +332,8 @@ export default function Dashboard({ user, onUserChanged }: Props) {
       fsRoot={fsRoot}
       showProject={effectiveView === "all"}
       onOpen={(a) => setDetailId(a.id)}
-      onOpenTrigger={(t) => setTriggerEdit({ trigger: t, projectId: t.project_id })}
+      onOpenTrigger={openTrigger}
+      onConnectToEmpty={(id, kind, at, screen) => setConnectMenu({ id, kind, at, screen })}
       onConnect={(sourceId, targetId, at) => {
         const src = agentById.get(sourceId);
         if (src) setTriggerEdit({ projectId: src.project_id, initial: { when: "after", source_id: sourceId, target_ids: [targetId], board_x: at.x, board_y: at.y } });
@@ -622,7 +632,8 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                     />
                   </div>
                 ) : current && shownTab === "inbox" ? (
-                  <InboxView project={current} onChanged={refresh} onConfigure={collab ? undefined : () => setView(current.id, "settings")} />
+                  <InboxView project={current} onChanged={refresh} onConfigure={collab ? undefined : () => setView(current.id, "settings")}
+                    onOpenNode={collab ? undefined : (id) => { const t = triggers.find((x) => x.id === id); if (t) openTrigger(t); }} />
                 ) : current && shownTab === "settings" ? (
                   <ProjectDialog
                     key={current.id}
@@ -667,7 +678,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
           projects={projects}
           onClose={() => setDetailId(null)}
           onChange={refresh}
-          onEditTrigger={(t) => setTriggerEdit({ trigger: t, projectId: t.project_id })}
+          onEditTrigger={openTrigger}
         />
       )}
       {triggerEdit && (
@@ -688,14 +699,78 @@ export default function Dashboard({ user, onUserChanged }: Props) {
           projects={projects}
           defaultProjectId={targetProject.id}
           fsRoot={fsRoot}
-          onClose={() => setEditing(null)}
-          onSaved={() => {
+          position={newFrom?.at}
+          onClose={() => {
+            setEditing(null);
+            setNewFrom(null);
+          }}
+          onSaved={async (created) => {
             // a deleted node must not stay open in the detail modal
             if (typeof editing !== "string" && detailId === editing.id) setDetailId(null);
             setEditing(null);
+            const from = newFrom;
+            setNewFrom(null);
+            if (created && from) {
+              if (from.kind === "trigger") {
+                // dragged out of a trigger: the new node is one more target
+                const t = triggers.find((x) => x.id === from.id);
+                if (t) await api.updateTrigger(t.id, { target_ids: [...t.target_ids, created.id] }).catch((e) => message.error((e as Error).message));
+              } else {
+                // dragged out of a node: offer the "after" trigger between them, as when connecting two nodes
+                const src = agentById.get(from.id);
+                const sx = src?.board_x ?? from.at.x - 300;
+                const sy = src?.board_y ?? from.at.y;
+                setTriggerEdit({
+                  projectId: created.project_id,
+                  initial: { when: "after", source_id: from.id, target_ids: [created.id], board_x: Math.round((sx + from.at.x) / 2), board_y: Math.round((sy + from.at.y) / 2) + 10 },
+                });
+              }
+            }
             refresh();
           }}
         />
+      )}
+      {toInboxEdit && (
+        <ToInboxDialog
+          key={toInboxEdit.trigger?.id ?? "new"}
+          trigger={toInboxEdit.trigger ? (triggers.find((t) => t.id === toInboxEdit.trigger!.id) ?? toInboxEdit.trigger) : undefined}
+          projectId={toInboxEdit.projectId}
+          nodes={(agents ?? []).filter((a) => a.project_id === toInboxEdit.projectId)}
+          initial={toInboxEdit.initial}
+          onClose={() => setToInboxEdit(null)}
+          onSaved={() => { setToInboxEdit(null); refresh(); }}
+        />
+      )}
+      {connectMenu && (
+        <Dropdown
+          open
+          trigger={["click"]}
+          onOpenChange={(open) => !open && setConnectMenu(null)}
+          menu={{
+            items: [
+              ...(connectMenu.kind === "node"
+                ? [{ key: "to_inbox", icon: <InboxOutlined />, label: "To inbox", extra: "its documents for review" }, { type: "divider" as const }]
+                : []),
+              { key: "agent", icon: <RobotOutlined />, label: "Claude agent", disabled: !providers.claude },
+              { key: "github", icon: <GithubOutlined />, label: "GitHub Copilot agent", disabled: !providers.github },
+              { key: "openrouter", icon: <ApiOutlined />, label: "OpenRouter agent", disabled: !providers.openrouter },
+              { key: "shell", icon: <CodeOutlined />, label: "Shell" },
+            ],
+            onClick: ({ key }) => {
+              const m = connectMenu;
+              setConnectMenu(null);
+              if (key === "to_inbox") {
+                const src = agentById.get(m.id);
+                if (src) setToInboxEdit({ projectId: src.project_id, initial: { source_id: m.id, board_x: m.at.x, board_y: m.at.y } });
+                return;
+              }
+              setNewFrom({ id: m.id, kind: m.kind, at: m.at });
+              setEditing(key as "agent" | "github" | "openrouter" | "shell");
+            },
+          }}
+        >
+          <div className="connect-menu-anchor" style={{ left: connectMenu.screen.x, top: connectMenu.screen.y }} />
+        </Dropdown>
       )}
       {editingProject && (
         <ProjectDialog

@@ -43,6 +43,7 @@ import { api, type Agent, type BoardGroup, type Project, type Trigger } from "..
 import { SWATCHES, clockTime, relTime, relativeTo, shortPath } from "../lib/format";
 import { C } from "../theme";
 import StatusBadge from "./StatusBadge";
+import { TO_INBOX_COLOR } from "./ToInboxDialog";
 import { meterColor } from "./UsageWidget";
 import NodeIcon from "./NodeIcon";
 
@@ -152,8 +153,55 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
   );
 }
 
+/** "To inbox": an end node after a node; files its documents into the inbox as one item type. */
+function ToInboxNodeView({ t, selected }: { t: Trigger; selected: boolean }) {
+  const color = t.enabled ? TO_INBOX_COLOR : C.faint;
+  const failed = t.last_fired && /^(failed|skipped|invalid)/.test(t.last_fired.result);
+  const ti = t.to_inbox!;
+  return (
+    <div
+      className={`trigger-node to-inbox-node ${t.enabled ? "" : "disabled"} ${t.health ? "health-warn" : ""}`}
+      style={{ width: TRIGGER_W, borderColor: selected ? color : `color-mix(in srgb, ${color} 40%, ${C.border})`, ["--node-color" as string]: color }}
+    >
+      <Handle type="target" id="l" position={Position.Left} className="board-handle" />
+      <Handle type="target" id="t" position={Position.Top} className="board-handle" />
+      <Flex align="center" gap={8}>
+        <span className="trigger-icon" style={{ color, background: `color-mix(in srgb, ${color} 14%, transparent)` }}><InboxOutlined /></span>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {t.health && (
+              <Tooltip title={<>Health check: {t.health.message}</>}>
+                <WarningFilled className="health-icon" style={{ marginRight: 5 }} />
+              </Tooltip>
+            )}
+            To inbox
+          </div>
+          <div className="mono" style={{ fontSize: 10.5, color: C.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {ti.type} · {t.pattern}
+          </div>
+        </div>
+      </Flex>
+      {ti.actions.length > 0 && (
+        <div className="to-inbox-actions">
+          {ti.actions.map((a) => (
+            <Tooltip key={a.name} title={`moves the item to ${a.folder}`}>
+              <span>{a.name}</span>
+            </Tooltip>
+          ))}
+        </div>
+      )}
+      {t.last_fired && (
+        <div style={{ fontSize: 10.5, color: failed ? C.busy : C.faint, marginTop: 5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <Tooltip title={t.last_fired.result}>{failed ? "⚠ " : ""}filed {relTime(t.last_fired.at)}</Tooltip>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TriggerNodeView({ data, selected }: NodeProps<TriggerNode>) {
   const { trigger: t, firing } = data;
+  if (t.to_inbox) return <ToInboxNodeView t={t} selected={!!selected} />;
   const Icon = WHEN_ICON[t.when];
   const color = t.enabled ? t.color || TRIGGER_COLOR : C.faint;
   const failed = t.last_fired && /^(failed|skipped|invalid)/.test(t.last_fired.result);
@@ -419,12 +467,15 @@ interface Props {
   /** Dragged from one runnable node to another: offer an "after" trigger between them. */
   onConnect: (sourceId: string, targetId: string, at: { x: number; y: number }) => void;
   onChanged: () => void;
+  /** A connection dragged from a node (or trigger) and dropped on empty board: offer new nodes there.
+   *  at: board position for the new node; screen: where to show the menu. */
+  onConnectToEmpty?: (fromId: string, fromKind: "node" | "trigger", at: { x: number; y: number }, screen: { x: number; y: number }) => void;
   /** Counts up when "New group" (next to New node) is clicked: add a group at a free spot. */
   groupRequest?: number;
   onGroupRequestDone?: () => void;
 }
 
-function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, showProject, onOpen, onOpenTrigger, onConnect, onChanged, groupRequest, onGroupRequestDone }: Props) {
+function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, showProject, onOpen, onOpenTrigger, onConnect, onConnectToEmpty, onChanged, groupRequest, onGroupRequestDone }: Props) {
   const rf = useReactFlow<BoardNode, LinkEdge>();
   const { message } = App.useApp();
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -884,6 +935,21 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
     [triggerById, agentById, rf, absoluteOf, onConnect, onChanged, message],
   );
 
+  // dropped on empty board: a menu to create the next node there (connected to where the drag began)
+  const handleConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: { isValid: boolean | null; toNode: unknown; fromNode: { id: string } | null; fromHandle: { type: string } | null }) => {
+      if (!onConnectToEmpty || state.isValid || state.toNode || !state.fromNode || state.fromHandle?.type !== "source") return;
+      const pt = "changedTouches" in event ? event.changedTouches[0] : event;
+      const from = state.fromNode.id;
+      const kind = triggerById.has(from) ? "trigger" : agentById.has(from) ? "node" : null;
+      if (!kind) return;
+      let at = rf.screenToFlowPosition({ x: pt.clientX, y: pt.clientY });
+      if (gridRef.current) at = { x: Math.round(at.x / GRID) * GRID, y: Math.round(at.y / GRID) * GRID };
+      onConnectToEmpty(from, kind, round({ x: at.x, y: at.y - 30 }), { x: pt.clientX, y: pt.clientY });
+    },
+    [onConnectToEmpty, triggerById, agentById, rf],
+  );
+
   const isValidConnection = useCallback(
     (c: Connection | Edge) => {
       if (c.source === c.target) return false;
@@ -917,6 +983,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
         }}
         onEdgeClick={(_, edge) => edge.data && onOpenTrigger(edge.data.trigger)}
         onConnect={handleConnect}
+        onConnectEnd={handleConnectEnd}
         isValidConnection={isValidConnection}
         forceColorMode="dark"
         zIndexMode="manual" // collapsed groups 10 < open groups 20 < links 25 < nodes 30, grouped or not

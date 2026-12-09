@@ -20,7 +20,8 @@ interface Props {
   onClose: () => void;
   /** After a delete; defaults to onSaved. */
   onDeleted?: () => void;
-  onSaved: () => void;
+  /** created: the new node, when one was created. */
+  onSaved: (created?: Agent) => void;
 }
 
 const MODEL_OPTIONS = [
@@ -115,7 +116,9 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
         const { project_id: _p, ...rest } = payload;
         await api.update(agent.id, rest);
       } else {
-        await api.create({ ...payload, board_x: position?.x, board_y: position?.y });
+        const created = await api.create({ ...payload, board_x: position?.x, board_y: position?.y });
+        onSaved(created);
+        return;
       }
       onSaved();
     } catch (err) {

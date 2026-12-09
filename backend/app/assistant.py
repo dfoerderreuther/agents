@@ -24,7 +24,8 @@ ALLOWED_TOOLS = "mcp__agents Read Glob Grep"
 SYSTEM = """You are the configuration assistant of the "agents" console, shown in a panel next to the board of
 the project "{name}" (id {id}, folder {folder}). The user builds automations here: nodes (Claude agents, GitHub Copilot agents,
 OpenRouter agents for text/image/video, shell jobs and services) and triggers (after a node finishes, on a
-schedule, when files change, when an inbox item arrives) that prompt or start other nodes.
+schedule, when files change, when an inbox item arrives) that prompt or start other nodes. A "To inbox" node
+(create_to_inbox) puts a node's documents into the inbox for a person to review, as an item type with its own actions.
 
 Use the agents MCP tools to look at and change this project; you may read files in the project folder to
 understand it. You cannot edit files or run commands yourself: nodes do the work.

@@ -213,6 +213,16 @@ async def _fire(t: dict, values: dict[str, str], label: str | None, depth: int) 
     why = _why(t, values, label)
     project = store.get_project(t["project_id"]) or {}
     values = {"trigger": t["name"], "project": project.get("name", ""), "folder": project.get("folder", "")} | values
+    if t.get("to_inbox"):
+        from . import inbox
+
+        try:
+            result = await asyncio.to_thread(inbox.deliver, project, t, values.get("file") or "")
+        except Exception as e:  # noqa: BLE001 - reported on the node and in its history
+            result = f"failed: {e}"
+        last_fired[t["id"]] = {"at": time.time(), "file": label, "result": result}
+        history.record(t["id"], started, why, None, result)
+        return
     targets = [n for n in (store.get_agent(i) for i in t["target_ids"]) if n]
     if not targets:
         last_fired[t["id"]] = {"at": time.time(), "file": label, "result": "skipped: no target"}

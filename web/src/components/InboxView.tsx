@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { App, Button, Empty, Flex, Tag, Tooltip, Typography } from "antd";
 import { CheckOutlined, FileMarkdownOutlined, FileOutlined, InboxOutlined } from "@ant-design/icons";
-import { api, type InboxItem, type Project } from "../lib/api";
+import { api, type InboxItem, type InboxType, type Project } from "../lib/api";
 import { clockTime, relTime } from "../lib/format";
 import ErrorBoundary from "./ErrorBoundary";
 import FileViewer from "./FileViewer";
@@ -11,12 +11,16 @@ interface Props {
   onChanged: () => void;
   /** Opens the project's inbox settings; not given for users who can't change them. */
   onConfigure?: () => void;
+  /** Opens the To inbox node that defines an item type. */
+  onOpenNode?: (nodeId: string) => void;
 }
 
 /** Items waiting for review: list on the left, viewer/editor and inbox actions on the right. */
-export default function InboxView({ project, onChanged, onConfigure }: Props) {
+export default function InboxView({ project, onChanged, onConfigure, onOpenNode }: Props) {
   const { message } = App.useApp();
   const [items, setItems] = useState<InboxItem[] | null>(null);
+  // item types: those of To inbox nodes, then older project-level ones
+  const [types, setTypes] = useState<InboxType[]>(project.inbox.types ?? []);
   const [selected, setSelected] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -29,6 +33,7 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
     try {
       const res = await api.inbox(project.id);
       setItems(res.items);
+      setTypes(res.types ?? []);
       setError(null);
       // keep the selection while it exists; otherwise show the newest item
       const cur = selectedRef.current;
@@ -65,7 +70,6 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
     }
   }
 
-  const types = project.inbox.types ?? [];
   const current = items?.find((i) => i.path === selected);
   const typeOf = (name: string | null | undefined) => types.find((t) => t.name === name);
   const actions = current?.type ? typeOf(current.type)?.actions ?? [] : project.inbox.actions;
@@ -140,9 +144,12 @@ export default function InboxView({ project, onChanged, onConfigure }: Props) {
             {current?.name ?? ""}
             {current?.type && <span className="inbox-item-type" style={{ marginLeft: 8 }}>{current.type}</span>}
           </Typography.Text>
-          {current && actions.length === 0 && onConfigure && (
-            <Button size="small" onClick={onConfigure}>{current.type ? `Add actions for ${current.type}…` : "Add inbox actions…"}</Button>
-          )}
+          {current && actions.length === 0 && (() => {
+            const nodeId = typeOf(current.type)?.node_id;
+            if (nodeId && onOpenNode) return <Button size="small" onClick={() => onOpenNode(nodeId)}>Add actions to its To inbox node…</Button>;
+            if (!current.type && onConfigure) return <Button size="small" onClick={onConfigure}>Inbox settings…</Button>;
+            return null;
+          })()}
           {actions.map((a, n) => (
             <Tooltip key={a.name} title={dirty ? "Save or discard your changes first" : <>Move to <code>{a.folder}/</code></>}>
               <Button

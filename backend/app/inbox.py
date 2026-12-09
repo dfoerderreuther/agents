@@ -14,7 +14,9 @@ import fnmatch
 import logging
 import os
 import re
+import json
 import shutil
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -63,8 +65,93 @@ def _front_type(path: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-def item_type(project: dict, name: str, path: str) -> dict | None:
-    types = project["inbox"].get("types") or []
+# --- "To inbox" nodes ----------------------------------------------------------------------------
+# A "To inbox" node (an "after" trigger with to_inbox) files its source's documents into the inbox
+# as its item type. Which item came from which node is kept in .agentsproject/.runtime/inbox-items.json.
+_registry_lock = threading.Lock()
+
+
+def _registry_path(project: dict) -> Path:
+    return store.runtime_dir(project) / "inbox-items.json"
+
+
+def _registry(project: dict) -> dict[str, str]:
+    try:
+        data = json.loads(_registry_path(project).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _set_registry(project: dict, name: str, node_id: str | None) -> None:
+    with _registry_lock:
+        data = _registry(project)
+        if node_id is None:
+            if data.pop(name, None) is None:
+                return
+        else:
+            data[name] = node_id
+        path = _registry_path(project)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
+def node_types(project: dict) -> list[dict]:
+    """Item types defined by the project's To inbox nodes: {name, pattern, actions, node_id}."""
+    out, seen = [], set()
+    for t in store.list_triggers():
+        ti = t.get("to_inbox")
+        if t["project_id"] != project["id"] or not ti or ti["type"].lower() in seen:
+            continue
+        seen.add(ti["type"].lower())
+        out.append({"name": ti["type"], "pattern": "", "actions": ti["actions"], "node_id": t["id"], "node": t["name"]})
+    return out
+
+
+def all_types(project: dict) -> list[dict]:
+    """Node types first; project-level types (being phased out) only where no node defines the name."""
+    nodes = node_types(project)
+    names = {t["name"].lower() for t in nodes}
+    return nodes + [t | {"legacy": True} for t in project["inbox"].get("types") or [] if t["name"].lower() not in names]
+
+
+def deliver(project: dict, t: dict, file: str) -> str:
+    """Put a document into the inbox as the node's item type. Copies it (the source keeps its file),
+    unless the source wrote it into the inbox folder already. Returns the trigger result."""
+    if not file:
+        return "skipped: no file"
+    root = Path(project["folder"]).resolve()
+    src = Path(file).resolve()
+    if not src.is_file():
+        return f"skipped: {src.name} is gone"
+    folder = _inside(root, project["inbox"]["folder"])
+    folder.mkdir(parents=True, exist_ok=True)
+    if src.parent == folder:
+        dest = src
+    else:
+        dest = folder / src.name
+        i = 2
+        while dest.exists():
+            dest = folder / f"{src.stem}-{i}{src.suffix}"
+            i += 1
+        shutil.copy2(src, dest)
+    _set_registry(project, dest.name, t["id"])
+    log.info("inbox %s: %s filed as %s by %s", project["name"], dest.name, t["to_inbox"]["type"], t["name"])
+    return f"sent: {dest.name} as {t['to_inbox']['type']}"
+
+
+def type_context(project: dict) -> tuple[dict, list[dict]]:
+    """What item_type needs, read once per listing: the registry and all types."""
+    return _registry(project), all_types(project)
+
+
+def item_type(project: dict, name: str, path: str, ctx: tuple[dict, list[dict]] | None = None) -> dict | None:
+    registry, types = ctx or type_context(project)
+    node_id = registry.get(name)
+    if node_id:
+        t = next((x for x in types if x.get("node_id") == node_id), None)
+        if t:
+            return t
     if not types:
         return None
     if name.lower().endswith((".md", ".markdown")):
@@ -89,13 +176,14 @@ def items(project: dict, typed: bool = False) -> list[dict]:
     if not folder.is_dir():
         return []
     out = []
+    ctx = type_context(project) if typed else None
     for e in os.scandir(folder):
         if e.name.startswith(".") or not e.is_file():
             continue
         st = e.stat()
         item = {"name": e.name, "path": str(Path(e.path).relative_to(root)), "mtime": st.st_mtime, "size": st.st_size}
         if typed:
-            t = item_type(project, e.name, e.path)
+            t = item_type(project, e.name, e.path, ctx)
             item["type"] = t["name"] if t else None
         out.append(item)
         if len(out) >= MAX_ITEMS:
@@ -114,7 +202,7 @@ def count(project: dict) -> int:
 async def list_inbox(project_id: str):
     project, _ = _project(project_id)
     return {"folder": project["inbox"]["folder"], "actions": project["inbox"]["actions"],
-            "types": project["inbox"].get("types") or [], "items": items(project, typed=True)}
+            "types": all_types(project), "items": items(project, typed=True)}
 
 
 class ActionIn(BaseModel):
@@ -141,6 +229,7 @@ async def apply_action(project_id: str, body: ActionIn):
         dest = dest_dir / f"{src.stem}-{i}{src.suffix}"
         i += 1
     shutil.move(str(src), str(dest))
+    _set_registry(project, src.name, None)
     _known.setdefault(project_id, set()).discard(body.path)
     log.info("inbox %s: %s -> %s", project["name"], body.path, dest.relative_to(root))
     return {"path": str(dest.relative_to(root)), "action": action["name"]}

@@ -121,8 +121,17 @@ export interface Health {
   since: number;
 }
 
+/** A "To inbox" node (an "after" trigger without targets): files its source's documents into the inbox. */
+export interface ToInbox {
+  /** The item type the documents get, e.g. change-request. */
+  type: string;
+  /** What a reviewer can do with an item: each moves the file to its folder. */
+  actions: InboxAction[];
+}
+
 export interface Trigger {
   health?: Health | null;
+  to_inbox?: ToInbox | null;
   id: string;
   slug: string;
   kind: "trigger";
@@ -175,6 +184,10 @@ export interface InboxType {
   /** File name pattern, e.g. CR-*.md; an item's front matter `type:` wins. */
   pattern: string;
   actions: InboxAction[];
+  /** Defined by a To inbox node (id and name); else a project-level type, being phased out. */
+  node_id?: string;
+  node?: string;
+  legacy?: boolean;
 }
 
 export interface InboxConfig {
@@ -293,6 +306,7 @@ export interface BoardGroup {
 }
 
 export type TriggerInput = Pick<Trigger, "name" | "when" | "source_id" | "target_ids" | "pattern" | "cron" | "prompt" | "enabled"> & {
+  to_inbox?: ToInbox | null;
   project_id: string;
   board_x?: number;
   board_y?: number;

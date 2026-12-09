@@ -217,7 +217,10 @@ nodes where they are. Groups have no effect on how nodes run.
 
 **Triggers** are created with *New node → Trigger*, or by dragging from one node's right handle to
 another's left handle (that opens a prefilled *after* trigger). Dragging from a trigger to a node
-adds a target; dragging from a node to an *after* trigger makes it the source. Each trigger has:
+adds a target; dragging from a node to an *after* trigger makes it the source. Dropping a drag from
+a node's (or trigger's) right or bottom handle on empty board opens a small menu: *To inbox*, or a new
+Claude / GitHub Copilot / OpenRouter agent or Shell node at that spot, connected to where the drag
+began (from a node through a prefilled *after* trigger, from a trigger as one more target). Each trigger has:
 
 - **When**
   - **after a node**: the source finishes a Claude turn, a headless run or a shell job.
@@ -264,8 +267,8 @@ Details:
 
 ## Inbox
 
-Each project has an **inbox folder** (default `inbox/open`, relative to the project folder) and a
-list of **inbox actions**, set under *Project → Inbox*. An action has a name and a folder; the
+Each project has an **inbox folder** (default `inbox/open`, relative to the project folder) and
+default **inbox actions** for items that no [To inbox node](#to-inbox-nodes) filed. An action has a name and a folder; the
 default ones are *Approve* → `inbox/approved` and *Reject* → `inbox/rejected`.
 
 - Anything that writes a file into the inbox folder, such as an agent told to "put your report into
@@ -414,20 +417,27 @@ A Claude agent people talk to (e.g. a "Change Request Interviewer") can be an in
 the start / restart / configure buttons, so nobody has to find it on the board. A pulsing dot on the
 tab shows that it is working. Collaborators don't see these tabs (they work in the inbox only).
 
-### Inbox item types
+### To inbox nodes
 
-Different kinds of inbox items can have their own actions (**Settings → Inbox → Item types**), e.g.
+A **To inbox** node puts a node's documents into the inbox for review. Create it by dragging from the
+node's right handle into empty board and choosing *To inbox*, or with *New node → To inbox*. It has:
 
-| Type | Pattern | Actions |
-|---|---|---|
-| change-request | `CR-*.md` | Approve → `inbox/approved`, Move to backlog → `backlog` |
-| change-log | | Install → `inbox/install` |
+- **Source node**: when it finishes, the files that run created, changed or moved and that match the
+  **file pattern** (e.g. `out/*.md`; `*.md` matches at any depth) go to the inbox. **Each matching file
+  becomes its own item**; the source keeps its file, the inbox gets a copy (`-2` suffix on a clash).
+- **Item type**, e.g. `change-request`: shown on the item and used to filter. One To inbox node per type
+  in a project.
+- **Actions**: buttons on the item, each moving it to its folder, e.g. Approve → `inbox/approved`,
+  Move to backlog → `backlog`. To make an action *do* something, add a watch trigger on its folder.
 
-An item's type is `type:` in its markdown front matter (`---\ntype: change-log\n---`), or else the first
-type whose file name pattern matches; items without a type get the default actions. The inbox shows the
-type on each item and filters by type; front matter is shown as a small table above the document. An
-action moves the file; to make it *do* something (e.g. install), add a watch trigger on the action's
-folder that runs a node.
+It is an end node: no follow-ups. For more work on the same output, drag another connection out of
+the source node. Its history has a line per filed document. Which item came from which node is kept
+in `.agentsproject/.runtime/inbox-items.json` (not in git).
+
+Files written straight into the inbox folder still work: their type is `type:` in their markdown front
+matter if a To inbox node has that type, else they get the project's default actions. Item types set
+in the project settings earlier (with a file name pattern) still apply but are no longer edited
+there; remove them once a To inbox node covers them.
 
 ## OpenRouter agents
 

@@ -943,3 +943,18 @@ body {
 .project-card-chip.inbox:hover { background: rgb(200 245 96 / 0.18); }
 .project-card-chip.warn { color: #ffb84d; background: rgb(255 184 77 / 0.1); border-color: rgb(255 184 77 / 0.3); }
 .project-card-path { margin-left: auto; font-size: 11px; color: #5d6576; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
+
+/* "To inbox" node: its actions as small pills */
+.to-inbox-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.to-inbox-actions span {
+  font-size: 10.5px;
+  padding: 0 7px;
+  line-height: 17px;
+  border-radius: 999px;
+  color: #c8f560;
+  background: rgb(200 245 96 / 0.1);
+  border: 1px solid rgb(200 245 96 / 0.25);
+}
+
+/* drop-a-connection menu: an invisible anchor at the pointer */
+.connect-menu-anchor { position: fixed; width: 1px; height: 1px; pointer-events: none; z-index: 1000; }
