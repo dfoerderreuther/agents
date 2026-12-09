@@ -232,6 +232,16 @@ export interface FileEntry {
   dir: boolean;
   size: number | null;
   mtime: number | null;
+  repository?: RepositoryInfo | null;
+}
+
+export interface RepositoryInfo {
+  kind: "repository" | "submodule";
+  /** Parent repository folder relative to the project; "" is the project folder. */
+  parent: string;
+  ignored: boolean;
+  tracked: boolean;
+  dismissed: boolean;
 }
 
 export interface GitChange {
@@ -239,6 +249,9 @@ export interface GitChange {
   orig: string | null;
   status: "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflict";
   staged: boolean;
+  blocked?: string;
+  index_removed?: boolean;
+  untracking?: boolean;
 }
 
 export type GitStatus =
@@ -390,7 +403,12 @@ export const api = {
   createFile: (project: string, path: string, dir: boolean) => request<FileEntry>("POST", `/api/projects/${project}/files`, { path, dir }),
   moveFile: (project: string, src: string, dst: string) => request<FileEntry>("POST", `/api/projects/${project}/files/move`, { src, dst }),
   deleteFile: (project: string, path: string) => request<void>("DELETE", `/api/projects/${project}/files?path=${encodeURIComponent(path)}`),
-  gitRepos: (project: string) => request<{ repos: string[] }>("GET", `/api/projects/${project}/git/repos`),
+  gitRepos: (project: string) => request<{ repos: string[]; truncated: boolean }>("GET", `/api/projects/${project}/git/repos`),
+  gitInit: (project: string) => request<{ repos: string[]; truncated: boolean }>("POST", `/api/projects/${project}/git/init`),
+  gitExclude: (project: string, repo: string, untrack = false) =>
+    request<RepositoryInfo>("POST", `/api/projects/${project}/git/exclude`, { repo, untrack }),
+  gitDismiss: (project: string, repo: string) =>
+    request<RepositoryInfo>("POST", `/api/projects/${project}/git/dismiss`, { repo }),
   gitStatus: (project: string, repo: string) => request<GitStatus>("GET", `/api/projects/${project}/git/status?repo=${encodeURIComponent(repo)}`),
   gitDiff: (project: string, repo: string, path: string) =>
     request<{ path: string; diff: string; truncated: boolean }>(

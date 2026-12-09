@@ -5,8 +5,7 @@ the project folder, which may be a sub-folder of the repository; only changes in
 are shown or touched.
 """
 
-import asyncio
-import os
+import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,31 +13,12 @@ from pydantic import BaseModel, Field
 
 from .auth import require_user
 from .files import _resolve, _root
+from . import repositories
+from .repositories import run_git as _git
 
 router = APIRouter(prefix="/api/projects/{project_id}/git", dependencies=[Depends(require_user)])
 
 MAX_DIFF = 512 * 1024
-ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
-
-
-async def _git(root: Path, *args: str, timeout: float = 20, check: bool = True) -> tuple[int, str, str]:
-    proc = await asyncio.create_subprocess_exec(
-        "git", *args, cwd=root, env=ENV, stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
-    try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        raise HTTPException(504, f"git {args[0]} timed out")
-    o, e = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
-    if check and proc.returncode != 0:
-        raise HTTPException(400, (e or o).strip() or f"git {args[0]} failed")
-    return proc.returncode, o, e
-
-
-SKIP = {"node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".cache", ".next"}
-MAX_DEPTH = 4
 
 
 def _dir(project_id: str, repo: str) -> Path:
@@ -69,27 +49,56 @@ def _rel_in(project_id: str, root: Path, path: str) -> str:
 
 @router.get("/repos")
 async def repos(project_id: str):
-    """Repositories to choose from: the project folder (when inside a repo) and any
-    repositories nested below it, a few levels deep."""
+    """The agents repository and independently managed repositories below it."""
     root = _root(project_id)
-    found = [""] if (await _git(root, "rev-parse", "--git-dir", check=False))[0] == 0 else []
+    found, truncated = await repositories.discover(root)
+    return {"repos": found, "truncated": truncated}
 
-    def walk(d: Path, depth: int):
-        try:
-            entries = sorted(os.scandir(d), key=lambda e: e.name.lower())
-        except OSError:
-            return
-        for e in entries:
-            if not e.is_dir(follow_symlinks=False) or e.name in SKIP or e.name.startswith("."):
-                continue
-            sub = Path(e.path)
-            if (sub / ".git").exists():
-                found.append(str(sub.relative_to(root)))
-            if depth < MAX_DEPTH:
-                walk(sub, depth + 1)
 
-    await asyncio.to_thread(walk, root, 1)
-    return {"repos": found}
+@router.post("/init")
+async def init_repository(project_id: str):
+    root = _root(project_id)
+    owner = await repositories.git_root(root)
+    if owner and owner != root:
+        raise HTTPException(409, "The project is already inside another repository; initialize its own Git root in a terminal")
+    repositories.ensure_project_ignore(root)
+    await _git(root, "init")
+    return await repos(project_id)
+
+
+class RepositoryIn(BaseModel):
+    repo: str = Field(min_length=1)
+    untrack: bool = False
+
+
+async def _nested(project_id: str, relative: str) -> tuple[Path, Path, dict]:
+    root, folder = _resolve(project_id, relative)
+    info = await repositories.repository_info(root, folder) if folder.is_dir() else None
+    if not info:
+        raise HTTPException(400, "Select a nested Git repository root")
+    return root, folder, info
+
+
+@router.post("/exclude")
+async def exclude_repository(project_id: str, body: RepositoryIn):
+    root, folder, info = await _nested(project_id, body.repo)
+    if info["kind"] == "submodule":
+        raise HTTPException(409, "This is an intentional submodule; its parent tracks the commit reference")
+    if info["tracked"] and not body.untrack:
+        raise HTTPException(409, "Files are already tracked or staged in the parent; confirm removing them from its index")
+    owner = root / info["parent"]
+    relative = folder.relative_to(owner).as_posix()
+    repositories.append_ignore(owner, [repositories.ignore_rule(relative)], force=not info["ignored"])
+    if info["tracked"]:
+        await _git(owner, "rm", "--cached", "-r", "-f", "--ignore-unmatch", "--", relative)
+    return await repositories.repository_info(root, folder)
+
+
+@router.post("/dismiss")
+async def dismiss_repository(project_id: str, body: RepositoryIn):
+    root, folder, _ = await _nested(project_id, body.repo)
+    repositories.dismiss_repository(root, folder.relative_to(root).as_posix())
+    return await repositories.repository_info(root, folder)
 
 
 async def _changes(root: Path, prefix: str) -> list[dict]:
@@ -118,8 +127,22 @@ async def _changes(root: Path, prefix: str) -> list[dict]:
             status = "renamed"
         else:
             status = "modified"
-        items.append({"path": strip(path), "orig": strip(orig) if orig else None, "status": status, "staged": x not in " ?"})
+        items.append({
+            "path": strip(path), "orig": strip(orig) if orig else None, "status": status,
+            "staged": x not in " ?", "index_removed": x == "D" and y == " ",
+        })
     items.sort(key=lambda c: c["path"].lower())
+    cache = {}
+    for item in items:
+        for path in (item["path"], item["orig"]):
+            if path:
+                boundary = await repositories.blocked_boundary(root, path, cache)
+                if boundary:
+                    if item["index_removed"]:
+                        item["untracking"] = True
+                    else:
+                        item["blocked"] = f"Managed by repository {boundary}; select that repository in Git"
+                    break
     return items
 
 
@@ -189,6 +212,8 @@ async def _selected(project_id: str, repo: str, paths: list[str]) -> tuple[Path,
         _rel_in(project_id, root, p)  # rejects paths outside the folder
         if p not in by_path:
             raise HTTPException(409, f"{p} has no changes (refresh)")
+        if by_path[p].get("blocked"):
+            raise HTTPException(409, by_path[p]["blocked"])
         picked.append(by_path[p])
     return root, picked
 
@@ -197,8 +222,23 @@ async def _selected(project_id: str, repo: str, paths: list[str]) -> tuple[Path,
 async def commit(project_id: str, body: CommitIn):
     root, picked = await _selected(project_id, body.repo, body.paths)
     paths = sorted({x for c in picked for x in (c["path"], c["orig"]) if x})
-    await _git(root, "add", "-A", "--", *paths)
-    await _git(root, "commit", "-q", "-m", body.message.strip(), "--", *paths)
+    removed = [c["path"] for c in picked if c["index_removed"]]
+    if removed:
+        # A path-only commit reads the working tree and would re-add files kept on disk
+        # after "stop tracking". A temporary index also preserves unrelated staged work.
+        with tempfile.TemporaryDirectory() as temp:
+            env = {"GIT_INDEX_FILE": str(Path(temp) / "index")}
+            has_head = (await _git(root, "rev-parse", "--verify", "-q", "HEAD", check=False))[0] == 0
+            await _git(root, "read-tree", "HEAD" if has_head else "--empty", env=env)
+            normal = [p for p in paths if p not in removed]
+            if normal:
+                await _git(root, "add", "-A", "--", *normal, env=env)
+            await _git(root, "update-index", "--force-remove", "--", *removed, env=env)
+            await _git(root, "commit", "-q", "-m", body.message.strip(), env=env)
+            await _git(root, "reset", "-q", "HEAD", "--", *paths)
+    else:
+        await _git(root, "add", "-A", "--", *paths)
+        await _git(root, "commit", "-q", "-m", body.message.strip(), "--", *paths)
     return await status(project_id, body.repo)
 
 
@@ -212,6 +252,9 @@ async def revert(project_id: str, body: PathsIn):
     """Throw away uncommitted changes: tracked files go back to HEAD, new files are deleted."""
     root, picked = await _selected(project_id, body.repo, body.paths)
     for c in picked:
+        if c.get("untracking"):
+            await _git(root, "restore", "--source=HEAD", "--staged", "--", c["path"])
+            continue
         if c["status"] in ("untracked", "added") or c["status"] == "renamed":
             await _git(root, "rm", "-q", "--cached", "--ignore-unmatch", "-f", "--", c["path"])
             f = root / c["path"]

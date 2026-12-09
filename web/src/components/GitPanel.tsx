@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { App, Button, Checkbox, Empty, Flex, Input, Popconfirm, Select, Spin, Tooltip, Typography } from "antd";
+import { Alert, App, Button, Checkbox, Empty, Flex, Input, Popconfirm, Select, Spin, Tooltip, Typography } from "antd";
 import { CloudUploadOutlined, FileOutlined, ReloadOutlined, UndoOutlined } from "@ant-design/icons";
 import { api, type GitChange, type GitStatus } from "../lib/api";
 import { relTime } from "../lib/format";
@@ -25,35 +25,66 @@ interface PanelProps {
 
 /** Left side of the Git tab: repository picker, HEAD, changed files, commit / revert / push. */
 export function GitPanel({ project, repo, onRepo, active, onShow }: PanelProps) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [repos, setRepos] = useState<string[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [initializing, setInitializing] = useState(false);
 
   useEffect(() => {
     api.gitRepos(project).then(
-      (r) => {
-        setRepos(r.repos);
-        if (r.repos.length && !r.repos.includes(repo)) onRepo(r.repos[0]);
+      async (r) => {
+        // Files can select a validated repository beyond the discovery scan limit.
+        const found = [...r.repos];
+        if (repo && !found.includes(repo) && (await api.gitStatus(project, repo)).repo) found.push(repo);
+        setRepos(found);
+        setTruncated(r.truncated);
+        if (found.length && !found.includes(repo)) onRepo(found[0]);
       },
       (e) => message.error((e as Error).message),
-    );
+    ).catch((e) => message.error((e as Error).message));
   }, [project]);
 
+  function initialize() {
+    modal.confirm({
+      title: "Initialize the agents repository?",
+      content: "Creates Git in the project folder and preserves existing files. Software repositories keep their own Git roots.",
+      okText: "Initialize",
+      onOk: async () => {
+        setInitializing(true);
+        try {
+          const result = await api.gitInit(project);
+          setRepos(result.repos);
+          setTruncated(result.truncated);
+          onRepo("");
+          onShow(null);
+        } catch (e) {
+          message.error((e as Error).message);
+        } finally {
+          setInitializing(false);
+        }
+      },
+    });
+  }
+
   if (!repos) return <Flex justify="center" style={{ padding: 30 }}><Spin /></Flex>;
-  if (!repos.length) return <Empty style={{ marginTop: 40 }} description="No git repository in this project" />;
-  if (!repos.includes(repo)) return null;
 
   return (
     <div className="git-side">
-      {repos.length > 1 && (
+      {!repos.includes("") && (
+        <Button size="small" loading={initializing} onClick={initialize} style={{ margin: 8 }}>Initialize agents repository</Button>
+      )}
+      {truncated && <Alert type="warning" title="Repository scan limit reached. Select additional repository folders in Files." />}
+      {!!repos.length && (
         <Select
           className="git-repo"
           size="small"
           value={repo}
           onChange={(v) => { onShow(null); onRepo(v); }}
-          options={repos.map((r) => ({ value: r, label: r || "(project folder)" }))}
+          options={repos.map((r) => ({ value: r, label: r ? `Software · ${r}` : "Agents · project folder" }))}
         />
       )}
-      <RepoPanel key={repo} project={project} repo={repo} active={active} onShow={onShow} />
+      {!repos.length ? <Empty style={{ marginTop: 40 }} description="No git repository in this project" /> :
+        repos.includes(repo) && <RepoPanel key={repo} project={project} repo={repo} active={active} onShow={onShow} />}
     </div>
   );
 }
@@ -68,9 +99,10 @@ function RepoPanel({ project, repo, active, onShow }: Omit<PanelProps, "onRepo">
 
   const apply = useCallback((s: GitStatus) => {
     setSt(s);
-    const paths = s.repo ? s.changes.map((c) => c.path) : [];
+    const paths = s.repo ? s.changes.filter((c) => !c.blocked).map((c) => c.path) : [];
     // Keep the selection for files that are still changed; check new ones by default.
-    setChecked((prev) => new Set(paths.filter((p) => prev.has(p) || !known.current.has(p))));
+    const previous = known.current;
+    setChecked((prev) => new Set(paths.filter((p) => prev.has(p) || !previous.has(p))));
     known.current = new Set(paths);
   }, []);
 
@@ -91,8 +123,9 @@ function RepoPanel({ project, repo, active, onShow }: Omit<PanelProps, "onRepo">
   if (!st.repo) return <Empty style={{ marginTop: 40 }} description="Not a git repository" />;
 
   const changes = st.changes;
-  const selected = changes.filter((c) => checked.has(c.path)).map((c) => c.path);
-  const allChecked = selected.length === changes.length && changes.length > 0;
+  const selectable = changes.filter((c) => !c.blocked);
+  const selected = selectable.filter((c) => checked.has(c.path)).map((c) => c.path);
+  const allChecked = selected.length === selectable.length && selectable.length > 0;
 
   async function run(kind: "commit" | "revert" | "push", fn: () => Promise<void>) {
     setBusy(kind);
@@ -162,8 +195,8 @@ function RepoPanel({ project, repo, active, onShow }: Omit<PanelProps, "onRepo">
         <Checkbox
           checked={allChecked}
           indeterminate={selected.length > 0 && !allChecked}
-          disabled={!changes.length}
-          onChange={(e) => setChecked(new Set(e.target.checked ? changes.map((c) => c.path) : []))}
+          disabled={!selectable.length}
+          onChange={(e) => setChecked(new Set(e.target.checked ? selectable.map((c) => c.path) : []))}
         />
         <span style={{ flex: 1 }}>{changes.length ? `${changes.length} changed` : "No changes"}</span>
         <Popconfirm
@@ -185,6 +218,7 @@ function RepoPanel({ project, repo, active, onShow }: Omit<PanelProps, "onRepo">
           <div key={c.path} className={`git-item ${active === c.path ? "active" : ""}`} onClick={() => onShow(c.path)}>
             <Checkbox
               checked={checked.has(c.path)}
+              disabled={!!c.blocked}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => {
                 const next = new Set(checked);
@@ -193,11 +227,12 @@ function RepoPanel({ project, repo, active, onShow }: Omit<PanelProps, "onRepo">
                 setChecked(next);
               }}
             />
-            <span className={`git-st git-st-${c.status}`} title={c.status}>{LETTER[c.status]}</span>
+            <span className={`git-st git-st-${c.status}`} title={c.untracking ? "Stop tracking in parent Git; reverting restores its index only" : c.status}>{LETTER[c.status]}</span>
             <span className="git-path" title={c.orig ? `${c.orig} → ${c.path}` : c.path}>
               <span className="git-name">{c.path.split("/").pop()}</span>
               <span className="git-dir">{c.path.includes("/") ? c.path.slice(0, c.path.lastIndexOf("/")) : ""}</span>
             </span>
+            {c.blocked && <Tooltip title={c.blocked}><Typography.Text type="warning">Separate repository</Typography.Text></Tooltip>}
           </div>
         ))}
       </div>

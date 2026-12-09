@@ -106,6 +106,41 @@ my-project/
   are written into each project's `.agentsproject` (old cron settings become schedule triggers).
   Agents that had no project are not migrated.
 
+## Files and Git: one agents repository, multiple software repositories
+
+Each project can use a **1:n** layout: Git in the project folder versions agent configuration
+and inbox content, while nested software folders have independent repositories.
+
+```text
+my-project/
+  .git/                   agents repository, initialized explicitly
+  .gitignore              runtime exclusions and approved software-folder exclusions
+  .agentsproject/
+  inbox/
+  source/.git/            software repository
+  services/api/.git/      another software repository
+```
+
+New projects receive a root `.gitignore`; existing content is preserved. Conversation state
+and node runtime folders are excluded. **Initialize agents repository** in the Git tab creates
+Git only after confirmation; it does not configure a remote.
+
+Files shows validated nested Git roots in blue with a badge. Select one for **Open Git** or
+**Exclude from parent Git**. On detection, a **Yes / No** modal offers exclusion. Yes appends
+an anchored, literal folder rule to the nearest parent repository's `.gitignore` inside the
+project (or the project folder when it has no Git root). No is remembered in
+`.agentsproject/.runtime/repositories.json`; the warning badge and manual action remain.
+
+Already tracked or staged software requires a second confirmation before removal from the
+parent index. Files stay on disk. Commit the staged removals and `.gitignore` in the parent;
+reverting those removals restores parent tracking without overwriting software files.
+Parent Git commit/revert controls reject changes owned by an independent nested repository.
+The Git picker provides separate status and commit controls for every discovered repository.
+
+Worktrees with a `.git` file are supported. Intentional submodules keep their parent-managed
+commit references and receive no exclusion prompt. Discovery scans up to 5000 folders, skipping
+dependency/build folders and symlinks; Files can open a validated repository beyond that limit.
+
 ## How it works
 
 - **Projects.** The sidebar lists projects with node counts, an inbox badge and a pulse when one

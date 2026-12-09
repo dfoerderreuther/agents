@@ -31,7 +31,7 @@ from typing import Callable
 
 import yaml
 
-from . import db
+from . import db, repositories
 
 log = logging.getLogger("agents.store")
 
@@ -397,6 +397,7 @@ def _save_board(p: dict) -> None:
 def create_project(folder: str, data: dict) -> dict:
     """Register a folder as project. A folder that already has .agentsproject (e.g. a
     cloned repository) is adopted with its nodes; `data` only fills what is missing."""
+    repositories.ensure_project_ignore(folder)
     existing = _read_yaml(_apdir(folder) / "project.yaml") if (_apdir(folder) / "project.yaml").exists() else None
     pid = str(existing.get("id")) if existing and existing.get("id") else new_id()
     if pid in _projects:

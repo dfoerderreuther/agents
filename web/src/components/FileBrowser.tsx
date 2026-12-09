@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { App, Button, Flex, Input, Modal, Popconfirm, Segmented, Switch, Tooltip, Typography } from "antd";
+import { App, Button, Flex, Input, Modal, Popconfirm, Segmented, Switch, Tag, Tooltip, Typography } from "antd";
 import {
   CaretDownFilled,
   CaretRightFilled,
@@ -10,10 +10,13 @@ import {
   FolderAddOutlined,
   FolderFilled,
   FolderOpenFilled,
+  BranchesOutlined,
+  SafetyOutlined,
   ReloadOutlined,
 } from "@ant-design/icons";
 import { Tree, type NodeApi, type NodeRendererProps, type TreeApi } from "react-arborist";
-import { api, type FileEntry, type Project } from "../lib/api";
+import { api, type FileEntry, type Project, type RepositoryInfo } from "../lib/api";
+import { needsRepositoryExclusion, repositoryBadge, shouldSuggestExclusion } from "../lib/repositories";
 import FileViewer from "./FileViewer";
 import ErrorBoundary from "./ErrorBoundary";
 import { GitDiff, GitPanel } from "./GitPanel";
@@ -33,9 +36,10 @@ interface FNode {
   dir: boolean;
   loaded?: boolean;
   children?: FNode[];
+  repository?: RepositoryInfo | null;
 }
 
-const toNode = (e: FileEntry): FNode => ({ id: e.path, name: e.name, dir: e.dir, ...(e.dir ? { children: [], loaded: false } : {}) });
+const toNode = (e: FileEntry): FNode => ({ id: e.path, name: e.name, dir: e.dir, repository: e.repository, ...(e.dir ? { children: [], loaded: false } : {}) });
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
@@ -62,6 +66,14 @@ function find(nodes: FNode[], id: string): FNode | undefined {
   }
 }
 
+function nextRepository(nodes: FNode[], prompted: Set<string>): FNode | undefined {
+  for (const n of nodes) {
+    if (n.repository && shouldSuggestExclusion(n.repository) && !prompted.has(n.id)) return n;
+    const child = nextRepository(n.children ?? [], prompted);
+    if (child) return child;
+  }
+}
+
 /** Project file browser: tree on the left, viewer/editor on the right. */
 export default function FileBrowser({ project, onClose, initialPath }: Props) {
   const { message, modal } = App.useApp();
@@ -74,6 +86,9 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
   const [repo, setRepo] = useState(""); // git repository folder inside the project
   const [creating, setCreating] = useState<{ dir: boolean; parent: string } | null>(null);
   const [newName, setNewName] = useState("");
+  const [suggestion, setSuggestion] = useState<FNode | null>(null);
+  const [repositoryBusy, setRepositoryBusy] = useState(false);
+  const prompted = useRef(new Set<string>());
   const dirty = useRef(false);
   const tree = useRef<TreeApi<FNode>>(null);
   const [size, setSize] = useState({ w: 300, h: 400 });
@@ -103,8 +118,21 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
   );
 
   useEffect(() => {
+    prompted.current = new Set();
+    setSuggestion(null);
+    setSelected(null);
+    setData([]);
     load("");
   }, [load]);
+
+  useEffect(() => {
+    if (tab !== "files" || suggestion || repositoryBusy) return;
+    const n = nextRepository(data, prompted.current);
+    if (n) {
+      prompted.current.add(n.id);
+      setSuggestion(n);
+    }
+  }, [data, tab, suggestion, repositoryBusy]);
 
   const visible = (nodes: FNode[]): FNode[] =>
     showHidden ? nodes : nodes.filter((n) => !n.name.startsWith(".")).map((n) => (n.children ? { ...n, children: visible(n.children) } : n));
@@ -116,6 +144,45 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
 
   // Where new files go: the selected folder, or the folder of the selected file.
   const targetDir = selected ? (selected.dir ? selected.id : parentOf(selected.id)) : "";
+  const selectedNode = selected ? find(data, selected.id) : undefined;
+
+  async function applyExclusion(node: FNode, untrack = false) {
+    setRepositoryBusy(true);
+    try {
+      await api.gitExclude(project.id, node.id, untrack);
+      await load(parentOf(node.id));
+      setSuggestion(null);
+      message.success("Repository excluded from parent Git");
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {
+      setRepositoryBusy(false);
+    }
+  }
+
+  function confirmExclusion(node: FNode) {
+    if (!node.repository?.tracked) return void applyExclusion(node);
+    modal.confirm({
+      title: "Stop tracking this repository in its parent?",
+      content: `Files in ${node.id} are already tracked or staged in the parent. This removes them from the parent's index and stages their removal. Files remain on disk and the software repository is unchanged.`,
+      okText: "Stop tracking and exclude",
+      onOk: () => applyExclusion(node, true),
+    });
+  }
+
+  async function dismissSuggestion() {
+    if (!suggestion) return;
+    setRepositoryBusy(true);
+    try {
+      await api.gitDismiss(project.id, suggestion.id);
+      await load(parentOf(suggestion.id));
+      setSuggestion(null);
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {
+      setRepositoryBusy(false);
+    }
+  }
 
   async function create() {
     if (!creating) return;
@@ -184,7 +251,7 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
       <div
         ref={dragHandle}
         style={style}
-        className={`fb-node ${node.isSelected ? "selected" : ""} ${open === d.id ? "open" : ""}`}
+        className={`fb-node ${node.isSelected ? "selected" : ""} ${open === d.id ? "open" : ""} ${d.repository ? "fb-repository" : ""}`}
         onClick={() => d.dir && node.toggle()}
         onDoubleClick={(e) => {
           e.stopPropagation();
@@ -207,6 +274,11 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
           />
         ) : (
           <span className="fb-name">{d.name}</span>
+        )}
+        {d.repository && (
+          <Tooltip title={d.repository.kind === "submodule" ? "Parent Git tracks this repository's commit reference" : d.repository.tracked ? "Already tracked or staged in parent Git" : d.repository.ignored ? "Excluded from parent Git" : "Independent repository; exclusion from parent Git is needed"}>
+            <Tag className="fb-repo-badge" color={needsRepositoryExclusion(d.repository) ? "orange" : "blue"}>{repositoryBadge(d.repository)}</Tag>
+          </Tooltip>
         )}
       </div>
     );
@@ -261,6 +333,14 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
               <Button size="small" type="text" icon={<ReloadOutlined />} onClick={() => { setData([]); load(""); }} />
             </Tooltip>
           </Flex>
+          {selectedNode?.repository && (
+            <Flex gap={4} className="fb-repo-actions">
+              <Button size="small" icon={<BranchesOutlined />} onClick={() => guard(() => { setRepo(selectedNode.id); setDiffOf(null); setTab("git"); })}>Open Git</Button>
+              {needsRepositoryExclusion(selectedNode.repository) && (
+                <Button size="small" icon={<SafetyOutlined />} onClick={() => setSuggestion(selectedNode)}>Exclude from parent Git</Button>
+              )}
+            </Flex>
+          )}
           <div ref={box} className="fb-tree">
             <Tree<FNode>
               ref={tree}
@@ -314,6 +394,22 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
           )}
         </div>
       </div>
+
+      <Modal
+        open={!!suggestion}
+        title="Exclude this repository from parent Git?"
+        okText="Yes"
+        cancelText="No"
+        confirmLoading={repositoryBusy}
+        cancelButtonProps={{ disabled: repositoryBusy }}
+        closable={!repositoryBusy}
+        maskClosable={false}
+        onOk={() => suggestion && confirmExclusion(suggestion)}
+        onCancel={dismissSuggestion}
+      >
+        <p><strong>{suggestion?.id}</strong> has its own Git repository. Add its folder to {(suggestion?.repository?.parent || "the project folder") + "/.gitignore"}?</p>
+        <p>Its files stay browsable and its Git controls remain separate. Choosing No keeps a warning badge; you can exclude it later from Files.</p>
+      </Modal>
 
       <Modal
         open={!!creating}

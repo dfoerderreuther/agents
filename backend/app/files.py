@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import store
+from . import repositories, store
 from .auth import require_user
 
 router = APIRouter(prefix="/api/projects/{project_id}", dependencies=[Depends(require_user)])
@@ -89,7 +89,10 @@ async def list_dir(project_id: str, path: str = ""):
         target = Path(child.path).resolve()
         if target != root and root not in target.parents:
             continue
-        entries.append(_entry(root, Path(child.path)))
+        entry = _entry(root, Path(child.path))
+        if entry["dir"] and not child.is_symlink():
+            entry["repository"] = await repositories.repository_info(root, Path(child.path))
+        entries.append(entry)
     entries.sort(key=lambda e: (not e["dir"], e["name"].lower()))
     return {"path": _rel(root, p), "entries": entries, "truncated": len(entries) >= MAX_ENTRIES}
 
