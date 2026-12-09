@@ -64,7 +64,7 @@ def _ensure_gitignore(apdir: Path) -> None:
     try:
         text = gi.read_text(encoding="utf-8") if gi.exists() else ""
         if rule not in text.split():
-            old = {f"*/{FILE}", ".runtime/"}  # earlier rules
+            old = {f"*/{FILE}"}  # earlier rules
             text = "".join(l for l in text.splitlines(keepends=True) if l.strip() not in old)
             gi.write_text(text + ("" if not text or text.endswith("\n") else "\n") + rule + "\n", encoding="utf-8")
     except OSError:

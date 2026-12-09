@@ -146,7 +146,7 @@ class AgentCreate(NodeBase):
     create_home: bool = False
     command: str = "claude"
     autostart: bool = False
-    mode: Literal["terminal", "headless", "shell", "openrouter", "github"] = "terminal"
+    mode: Literal["terminal", "headless", "shell", "openrouter", "github", "github_terminal"] = "terminal"
     output: Literal["text", "image", "video"] = "text"  # openrouter nodes
     system: str | None = PROMPT  # system.md
     output_folder: str = Field(default="output", max_length=200)
@@ -178,7 +178,7 @@ class AgentUpdate(NodeBase):
     board_x: float | None = None
     board_y: float | None = None
     group_id: str | None = None
-    mode: Literal["terminal", "headless", "shell", "openrouter", "github"] | None = None
+    mode: Literal["terminal", "headless", "shell", "openrouter", "github", "github_terminal"] | None = None
     output: Literal["text", "image", "video"] | None = None
     system: str | None = PROMPT
     greet: bool | None = None
@@ -374,6 +374,12 @@ def check_headless(node: dict) -> None:
             build_argv(node, None, None)
         except ValueError as e:
             raise HTTPException(400, str(e))
+    if node.get("mode") == "github_terminal":
+        from .copilot import build_argv as copilot_argv
+        try:
+            copilot_argv(node, None, None, terminal=True)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
 
 # --- api ---------------------------------------------------------------------
@@ -417,7 +423,7 @@ async def list_agents(_: dict = Depends(require_user)):
 @app.post("/api/agents", status_code=201)
 async def create_agent(body: AgentCreate, _: dict = Depends(require_user)):
     data = body.model_dump()
-    if data["mode"] == "github" and "command" not in body.model_fields_set:
+    if data["mode"] in ("github", "github_terminal") and "command" not in body.model_fields_set:
         data["command"] = "copilot"
     if reason := providers.disabled_reason(data):
         raise HTTPException(400, reason)
@@ -447,13 +453,16 @@ async def update_agent(agent_id: str, body: AgentUpdate, _: dict = Depends(requi
     if "mode" in data and (data["mode"] == "shell") != (current["mode"] == "shell"):
         raise HTTPException(400, "A node can't switch between agent and shell; create a new node instead")
     if data.get("mode") and data["mode"] != current["mode"]:
-        if "github" in (data["mode"], current["mode"]):
+        if (providers.for_node(data) == "github") != (providers.for_node(current) == "github"):
             raise HTTPException(400, "Create a separate node to switch between GitHub Copilot and other providers")
         if reason := providers.disabled_reason(current | data):
             raise HTTPException(400, reason)
     check_headless(current | data)
     if data.get("mode") in RUNNER_MODES and current["mode"] not in RUNNER_MODES:
         await manager.stop(agent_id)  # the terminal session is not used any more
+    elif data.get("mode") and data["mode"] not in RUNNER_MODES and current["mode"] in RUNNER_MODES:
+        await headless.get(agent_id).cancel()
+        headless.runners.pop(agent_id, None)
     return serialize(store.update_node(agent_id, data))
 
 
@@ -578,7 +587,7 @@ async def transcript(agent_id: str, after: int = 0, _: dict = Depends(require_us
     agent = get_or_404(agent_id)
     runner = headless.get(agent_id)
     return {"entries": runner.since(after), "seq": runner.seq, "runtime": runner.runtime(),
-            "last_run": last_runs.get(agent_id), "session": agent.get("copilot_session" if agent["mode"] == "github" else "claude_session")}
+            "last_run": last_runs.get(agent_id), "session": agent.get("copilot_session" if providers.for_node(agent) == "github" else "claude_session")}
 
 
 @app.post("/api/agents/{agent_id}/cancel")
@@ -592,7 +601,7 @@ async def cancel_run(agent_id: str, _: dict = Depends(require_user)):
 async def new_conversation(agent_id: str, _: dict = Depends(require_user)):
     """Forget the Claude session: the next run starts fresh. The transcript gets a marker."""
     agent = get_or_404(agent_id)
-    store.set_session(agent_id, None, "copilot_session" if agent["mode"] == "github" else "claude_session")
+    store.set_session(agent_id, None, "copilot_session" if providers.for_node(agent) == "github" else "claude_session")
     headless.get(agent_id).add("info", text="New conversation: the next prompt starts fresh")
     return {"ok": True}
 
@@ -713,23 +722,46 @@ def _internal_auth(request: Request) -> None:
 
 @app.post("/internal/event", include_in_schema=False)
 async def hook_event(request: Request):
-    """Called by hooks inside claude agent sessions: UserPromptSubmit when a turn
+    """Called by hooks inside CLI agent sessions: UserPromptSubmit when a turn
     starts, Stop when it ends."""
     _internal_auth(request)
     body = await request.json()
     agent_id = body.get("agent_id")
     if not (isinstance(agent_id, str) and manager.get(agent_id)):
         return {"ok": True}
+    session = manager.get(agent_id)
+    if session.provider == "github" and not session.alive:
+        return {"ok": True}
+    if session.provider == "github" and isinstance(body.get("session_id"), str):
+        store.set_session(agent_id, body["session_id"], "copilot_session")
     if body.get("event") == "Notification":
         notify.on_notification(agent_id, body.get("notification_type"))
+    elif body.get("event") == "PermissionRequest":
+        notify.on_notification(agent_id, "permission_prompt")
+    elif body.get("event") == "SessionStart":
+        session.ready = True
     elif body.get("event") == "UserPromptSubmit":
-        manager.get(agent_id).last_submit_at = time.time()
+        session.last_submit_at = time.time()
+        session.turn_active = True
         notify.clear(agent_id)
         triggers.on_turn_start(agent_id)
     elif body.get("event") == "Stop":
-        task = asyncio.create_task(triggers.on_turn_end(agent_id))
+        if session.provider == "github" and not history.running(agent_id):
+            session.turn_active = False
+            return {"ok": True}
+
+        async def finish_turn():
+            try:
+                await triggers.on_turn_end(agent_id)
+            finally:
+                session.turn_active = False
+
+        task = asyncio.create_task(finish_turn())
         _background.add(task)
         task.add_done_callback(_background.discard)
+    elif body.get("event") == "SessionEnd":
+        session.turn_active = False
+        history.end(agent_id, "stopped")
     return {"ok": True}
 
 

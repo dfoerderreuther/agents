@@ -1,16 +1,18 @@
 import asyncio
+import io
 import json
 import shlex
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 
-from app import assistant, db, headless, history, main, notify, providers, scheduler, store, triggers
+from app import assistant, db, event_hook, headless, history, main, notify, providers, scheduler, sessions, store, telemetry, triggers
 from app.auth import require_user
-from app.copilot import CopilotRunner, build_argv
+from app.copilot import CopilotRunner, build_argv, terminal_command
 from app.sessions import manager
 
 
@@ -29,6 +31,12 @@ class CopilotTests(unittest.IsolatedAsyncioTestCase):
             (history, "_expect", {}),
             (scheduler, "last_runs", {}),
             (scheduler, "_locks", {}),
+            (manager, "sessions", {}),
+            (notify, "pending", {}),
+            (triggers, "_turn_start", {}),
+            (triggers, "_last_scan", {}),
+            (triggers, "_depth", {}),
+            (triggers, "_pending_depth", {}),
             (assistant, "_locks", {}),
             (main, "FS_ROOT", self.root),
         ):
@@ -145,7 +153,7 @@ class CopilotTests(unittest.IsolatedAsyncioTestCase):
 
     def test_assistant_provider_isolation_and_reset(self):
         claude = assistant.agent_for("test", self.project)
-        db.set_state(claude["id"], "claude_session", "claude-conversation")
+        store.set_session(claude["id"], "claude-conversation", project_id=self.project["id"])
         providers.save({"assistant_provider": "github"})
         github = assistant.agent_for("test", self.project)
         self.assertNotEqual(claude["id"], github["id"])
@@ -156,15 +164,72 @@ class CopilotTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("agents", argv)
         self.assertIn("shell", argv)
         self.assertIn("write", argv)
-        db.set_state(github["id"], "copilot_session", "github-conversation")
+        store.set_session(github["id"], "github-conversation", "copilot_session", project_id=self.project["id"])
         self.assertIsInstance(assistant.runner("test", self.project["id"]), CopilotRunner)
         assistant.reset("test", self.project["id"])
-        self.assertIsNone(db.get_state(github["id"], "copilot_session"))
-        self.assertEqual(db.get_state(claude["id"], "claude_session"), "claude-conversation")
+        self.assertIsNone(store.session_state(self.project, github["id"]).get("copilot_session"))
+        self.assertEqual(store.session_state(self.project, claude["id"])["claude_session"], "claude-conversation")
         providers.save({"assistant_provider": "claude"})
         self.assertEqual(assistant.agent_for("test", self.project)["claude_session"], "claude-conversation")
         providers.save({"assistant_provider": "github", "github_enabled": False})
         self.assertEqual(self.client.post(f"/api/projects/{self.project['id']}/assistant", json={"text": "Hi"}).status_code, 400)
+
+    def test_project_conversations_survive_reload_rename_and_reregistration(self):
+        node = self.node()
+        store.set_session(node["id"], "claude-conversation")
+        store.set_session(node["id"], "github-conversation", "copilot_session")
+        root = Path(self.project["folder"]) / ".agentsproject"
+        path = root / ".runtime" / "conversations" / f"{node['id']}.yaml"
+        self.assertIn("copilot_session: github-conversation", path.read_text())
+        self.assertEqual(store.poll(), [])
+        store.update_node(node["id"], {"name": "Renamed"})
+        history.record(node["id"], 100, "manual", 1, "finished")
+        self.assertIn(".runtime/", (root / ".gitignore").read_text().splitlines())
+        store.unregister_project(self.project["id"])
+        store.create_project(self.project["folder"], {})
+        store.init()
+        loaded = store.get_agent(node["id"])
+        self.assertEqual(loaded["claude_session"], "claude-conversation")
+        self.assertEqual(loaded["copilot_session"], "github-conversation")
+        store.set_session(node["id"], None, "copilot_session")
+        store.init()
+        self.assertIsNone(store.get_agent(node["id"])["copilot_session"])
+        self.assertEqual(store.get_agent(node["id"])["claude_session"], "claude-conversation")
+        store.delete_node(node["id"])
+        self.assertFalse(path.exists())
+
+    def test_database_conversations_are_ignored_and_new_state_is_project_local(self):
+        node = self.node()
+        with db.conn() as c:
+            c.execute("CREATE TABLE node_state (node_id TEXT, key TEXT, value TEXT)")
+            c.execute("INSERT INTO node_state VALUES (?, ?, ?)", (node["id"], "copilot_session", json.dumps("old-session")))
+        store.init()
+        self.assertIsNone(store.get_agent(node["id"])["copilot_session"])
+        store.set_session(node["id"], "new-session", "copilot_session")
+        with db.conn() as c:
+            self.assertEqual(json.loads(c.execute("SELECT value FROM node_state").fetchone()[0]), "old-session")
+        self.assertEqual(store.session_state(self.project, node["id"])["copilot_session"], "new-session")
+        folder = self.root / "other-project"
+        folder.mkdir()
+        other = store.create_project(str(folder), {})
+        self.assertEqual(store.session_state(other, node["id"]), {})
+
+    async def test_assistant_runner_persists_conversations_in_project(self):
+        for provider, key, events in (
+            ("claude", "claude_session", [{"type": "result", "session_id": "claude-chat", "subtype": "success"}]),
+            ("github", "copilot_session", [{"type": "result", "sessionId": "github-chat", "exitCode": 0}]),
+        ):
+            with self.subTest(provider=provider):
+                agent = assistant.agent_for("test", self.project, provider)
+                runner = assistant.runner("test", self.project["id"], provider)
+                with patch.object(asyncio, "create_subprocess_exec", AsyncMock(side_effect=lambda *a, **k: self.process(events))) as spawn:
+                    self.assertEqual(await runner.run(agent, "Hi", "you"), "sent")
+                    store.init()
+                    loaded = assistant.agent_for("test", self.project, provider)
+                    self.assertEqual(loaded[key], f"{provider}-chat")
+                    await runner.run(loaded, "Again", "you")
+                    self.assertIn("--resume", spawn.call_args.args)
+                self.assertIsNone(assistant.agent_for("other-user", self.project, provider)[key])
 
     async def test_claude_runner_keeps_existing_protocol_and_session(self):
         node = self.node(name="Claude", mode="headless", command="claude", system="Claude intro")
@@ -258,15 +323,15 @@ class CopilotTests(unittest.IsolatedAsyncioTestCase):
                 proc.terminate.assert_called_once()
 
     async def test_disabled_nodes_skip_manual_scheduled_and_terminal_runs(self):
-        for mode, provider in (("github", "github"), ("headless", "claude"), ("terminal", "claude")):
-            node = self.node(name=mode, mode=mode, command="copilot" if mode == "github" else "claude")
+        for mode, provider in (("github", "github"), ("github_terminal", "github"), ("headless", "claude"), ("terminal", "claude")):
+            node = self.node(name=mode, mode=mode, command="copilot" if provider == "github" else "claude")
             providers.save({f"{provider}_enabled": False})
             with patch.object(asyncio, "create_subprocess_exec", AsyncMock()) as spawn:
                 for source in ("manual", "typed", "schedule", "trigger"):
                     result = await scheduler.run_prompt(node["id"], source=source)
                     self.assertIn("skipped:", result["result"])
                 spawn.assert_not_called()
-            if mode == "terminal":
+            if mode in ("terminal", "github_terminal"):
                 with self.assertRaises(store.StoreError):
                     manager.start(node)
             else:
@@ -285,6 +350,247 @@ class CopilotTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["result"], "sent")
             fire.assert_called_once()
             self.assertEqual(fire.call_args.args[0]["target_ids"], [target["id"]])
+
+    def terminal_session(self, node):
+        proc = Mock()
+        proc.getwinsize.return_value = (32, 120)
+        session = sessions.Session(node["id"], proc, hooks=True, provider="github", ready=True)
+        manager.sessions[node["id"]] = session
+        return session
+
+    async def hook(self, node, event):
+        request = Mock()
+        request.json = AsyncMock(return_value={
+            "agent_id": node["id"], "event": event, "session_id": "copilot-conversation",
+        })
+        with patch.object(main, "_internal_auth"):
+            await main.hook_event(request)
+        if main._background:
+            await asyncio.gather(*main._background)
+
+    def test_terminal_creation_persistence_and_controls(self):
+        response = self.client.post("/api/agents", json={
+            "name": "Interactive Copilot", "project_id": self.project["id"], "mode": "github_terminal",
+            "system": "Ask for the email", "greet": True, "show_tab": True, "keep_conversation": False,
+            "permission_mode": "auto", "allowed_tools": "shell(git diff)", "model": "auto",
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        node = response.json()
+        self.assertEqual(node["command"], "copilot")
+        store.init()
+        loaded = store.get_agent(node["id"])
+        self.assertEqual(loaded["mode"], "github_terminal")
+        self.assertTrue(loaded["greet"])
+        self.assertTrue(loaded["show_tab"])
+        self.assertFalse(loaded["keep_conversation"])
+        self.assertEqual(loaded["permission_mode"], "auto")
+        self.assertEqual(loaded["allowed_tools"], "shell(git diff)")
+        self.assertEqual(loaded["system"].strip(), "Ask for the email")
+        with patch.object(manager, "start") as start, patch.object(manager, "stop", AsyncMock()) as stop:
+            self.assertEqual(self.client.post(f"/api/agents/{node['id']}/start").status_code, 200)
+            self.assertEqual(self.client.post(f"/api/agents/{node['id']}/restart").status_code, 200)
+            self.assertEqual(self.client.post(f"/api/agents/{node['id']}/stop").status_code, 200)
+            self.assertEqual(start.call_count, 2)
+            self.assertEqual(stop.await_count, 2)
+        self.assertEqual(self.client.patch(f"/api/agents/{node['id']}", json={"mode": "terminal"}).status_code, 400)
+        self.assertEqual(self.client.post("/api/agents", json={
+            "name": "Bad command", "project_id": self.project["id"], "mode": "github_terminal", "command": "claude",
+        }).status_code, 400)
+        providers.save({"github_enabled": False})
+        with patch.object(sessions.PtyProcess, "spawn") as spawn:
+            self.assertEqual(self.client.post(f"/api/agents/{node['id']}/start").status_code, 400)
+            spawn.assert_not_called()
+
+    async def test_terminal_autostart_and_mode_switch_preserve_transcript(self):
+        with patch.object(manager, "start") as start:
+            node = await main.create_agent(main.AgentCreate(
+                name="Autostart Copilot", project_id=self.project["id"], mode="github_terminal", autostart=True,
+            ), {})
+            start.assert_called_once()
+        with patch.object(manager, "stop", AsyncMock()) as stop:
+            node = await main.update_agent(node["id"], main.AgentUpdate(mode="github"), {})
+            stop.assert_awaited_once_with(node["id"])
+        runner = headless.headless.get(node["id"])
+        runner.add("text", text="Previous reply")
+        with patch.object(runner, "cancel", AsyncMock()) as cancel:
+            node = await main.update_agent(node["id"], main.AgentUpdate(mode="github_terminal"), {})
+            cancel.assert_awaited_once()
+        self.assertEqual(node["runtime"]["status"], "stopped")
+        self.assertNotIn(node["id"], headless.headless.runners)
+        node = await main.update_agent(node["id"], main.AgentUpdate(mode="github"), {})
+        self.assertEqual(headless.headless.get(node["id"]).entries[-1]["text"], "Previous reply")
+
+    async def test_terminal_pty_command_intro_permissions_and_resume(self):
+        node = self.node(mode="github_terminal", system="Ask for email", greet=True, model="auto")
+        proc = Mock()
+        proc.getwinsize.return_value = (32, 120)
+        loop = asyncio.get_running_loop()
+        with patch.object(sessions.PtyProcess, "spawn", return_value=proc) as spawn, \
+             patch.object(loop, "add_reader"), patch.object(telemetry, "wrap_command") as claude_wrap:
+            session = manager.start(node)
+            argv = spawn.call_args.args[0]
+            command = argv[-1].split("; ", 1)[0]
+            copilot = shlex.split(command)
+            self.assertEqual(copilot[:2], ["exec", "copilot"])
+            self.assertNotIn("--prompt", copilot)
+            self.assertNotIn("--output-format", copilot)
+            self.assertNotIn("--no-ask-user", copilot)
+            self.assertIn("--plugin-dir", copilot)
+            self.assertIn("--interactive", copilot)
+            self.assertIn("--model", copilot)
+            self.assertEqual(spawn.call_args.kwargs["env"]["AGENTS_COPILOT_INTRO"], "Ask for email")
+            self.assertEqual(spawn.call_args.kwargs["cwd"], node["home_dir"])
+            self.assertEqual(session.provider, "github")
+            self.assertTrue(session.hooks)
+            self.assertIs(manager.start(node), session)
+            claude_wrap.assert_not_called()
+        self.assertIn("--resume", shlex.split(terminal_command(node | {"copilot_session": "saved"})))
+        self.assertNotIn("--resume", shlex.split(terminal_command(node | {"copilot_session": "saved", "keep_conversation": False})))
+
+    async def test_terminal_prompts_hooks_history_notifications_and_after_triggers(self):
+        node = self.node(mode="github_terminal")
+        target = self.node(name="Follow up")
+        store.create_node(self.project["id"], "trigger", {
+            "name": "After Copilot", "when": "after", "source_id": node["id"], "target_ids": [target["id"]],
+        })
+        session = self.terminal_session(node)
+
+        async def submit(text):
+            self.assertEqual(text, "Do the task")
+            await self.hook(node, "UserPromptSubmit")
+
+        with patch.object(session, "send_prompt", AsyncMock(side_effect=submit)) as send, \
+             patch.object(headless.headless, "get") as headless_get, \
+             patch.object(triggers, "fire") as fire:
+            for source in ("manual", "schedule", "trigger Watcher"):
+                result = await scheduler.run_prompt(node["id"], source=source)
+                self.assertEqual(result["result"], "sent")
+                self.assertEqual(session.status(), "busy")
+                self.assertEqual(history.running(node["id"])["source"], source)
+                await self.hook(node, "PermissionRequest")
+                self.assertEqual(notify.pending[node["id"]]["kind"], "permission_prompt")
+                await self.hook(node, "Stop")
+                self.assertEqual(session.status(), "idle")
+                self.assertEqual(history.read(node["id"])[0]["end"], "finished")
+                self.assertEqual(history.read(node["id"])[0]["source"], source)
+            self.assertEqual(send.await_count, 3)
+            self.assertEqual(fire.call_count, 3)
+            await self.hook(node, "Stop")
+            self.assertEqual(fire.call_count, 3)
+            headless_get.assert_not_called()
+        self.assertEqual(store.get_agent(node["id"])["copilot_session"], "copilot-conversation")
+        with patch.object(triggers, "fire"):
+            await self.hook(node, "UserPromptSubmit")
+            self.assertEqual(history.running(node["id"])["source"], "typed")
+            await self.hook(node, "Stop")
+
+    async def test_terminal_busy_turn_is_not_interrupted_during_quiet_output(self):
+        node = self.node(mode="github_terminal")
+        session = self.terminal_session(node)
+        session.turn_active = True
+        session.last_active_at = 0
+        self.assertEqual(session.status(), "busy")
+        with patch.object(session, "wait_idle", AsyncMock(return_value=False)) as idle, \
+             patch.object(session, "wait_quiet", AsyncMock()) as quiet, \
+             patch.object(session, "send_prompt", AsyncMock()) as send:
+            result = await scheduler.run_prompt(node["id"], source="trigger Watcher")
+            self.assertIn("skipped: agent stayed busy", result["result"])
+            idle.assert_awaited_once()
+            quiet.assert_not_awaited()
+            send.assert_not_awaited()
+
+    async def test_terminal_trust_blocks_prompts_without_waiting_for_a_turn(self):
+        node = self.node(mode="github_terminal")
+        session = self.terminal_session(node)
+        session.ready = False
+        with patch.object(session, "awaiting_trust", return_value=True), \
+             patch.object(session, "wait_idle", AsyncMock()) as idle, \
+             patch.object(session, "send_prompt", AsyncMock()) as send:
+            result = await scheduler.run_prompt(node["id"], source="trigger Watcher")
+            self.assertIn("skipped: Copilot is asking to trust this folder", result["result"])
+            idle.assert_not_awaited()
+            send.assert_not_awaited()
+
+    async def test_terminal_start_waits_for_greeting_before_sending_trigger_prompt(self):
+        node = self.node(mode="github_terminal", greet=True)
+        session = self.terminal_session(node)
+        session.turn_active = True
+        manager.sessions.clear()
+        calls = []
+
+        async def idle(**kwargs):
+            calls.append("greeting ended")
+            session.turn_active = False
+            return True
+
+        async def send(text):
+            calls.append("trigger submitted")
+            await self.hook(node, "UserPromptSubmit")
+
+        def start(node):
+            manager.sessions[node["id"]] = session
+            return session
+
+        with patch.object(manager, "start", side_effect=start), \
+             patch.object(scheduler.asyncio, "sleep", AsyncMock()), \
+             patch.object(session, "wait_ready", AsyncMock(return_value=True)), \
+             patch.object(session, "wait_idle", AsyncMock(side_effect=idle)), \
+             patch.object(session, "send_prompt", AsyncMock(side_effect=send)):
+            result = await scheduler.run_prompt(node["id"], source="trigger Watcher")
+        self.assertEqual(result["result"], "sent")
+        self.assertEqual(calls, ["greeting ended", "trigger submitted"])
+        await self.hook(node, "Stop")
+
+    def test_terminal_websocket_replays_and_accepts_input_and_resize(self):
+        node = self.node(mode="github_terminal")
+        session = self.terminal_session(node)
+        session.buffer += b"Copilot terminal"
+        with patch.object(main, "ws_user", AsyncMock(return_value=True)), \
+             patch.object(session, "write", side_effect=session._broadcast) as write, \
+             patch.object(session, "resize") as resize:
+            with self.client.websocket_connect(f"/ws/agents/{node['id']}/terminal") as ws:
+                self.assertEqual(ws.receive_bytes(), b"Copilot terminal")
+                ws.send_json({"type": "resize", "cols": 100, "rows": 40})
+                ws.send_json({"type": "input", "data": "hello\r"})
+                self.assertEqual(ws.receive_bytes(), b"hello\r")
+            write.assert_called_once_with(b"hello\r")
+            resize.assert_called_once_with(100, 40)
+            with self.client.websocket_connect(f"/ws/agents/{node['id']}/terminal") as ws:
+                self.assertEqual(ws.receive_bytes(), b"Copilot terminal")
+        self.assertIs(manager.get(node["id"]), session)
+        self.assertTrue(session.alive)
+
+    def test_copilot_prompt_hook_returns_intro_and_ignores_subagents(self):
+        for payload, expected in (({"sessionId": "saved"}, True), ({"sessionId": "saved", "agentId": "child"}, False)):
+            output = io.StringIO()
+            with patch.object(event_hook.sys, "argv", ["event_hook.py", "UserPromptSubmit"]), \
+                 patch.object(event_hook.sys, "stdin", io.StringIO(json.dumps(payload))), \
+                 patch.dict(event_hook.os.environ, {
+                     "AGENTS_EVENT_URL": "http://localhost/event", "AGENTS_TELEMETRY_TOKEN": "test",
+                     "AGENT_ID": "node", "AGENTS_COPILOT_INTRO": "Ask for the email",
+                 }), patch.object(event_hook.urllib.request, "urlopen") as post, redirect_stdout(output):
+                event_hook.main()
+                if expected:
+                    self.assertEqual(json.loads(output.getvalue()), {"additionalContext": "Ask for the email"})
+                    data = json.loads(post.call_args.args[0].data)
+                    self.assertEqual(data["session_id"], "saved")
+                    self.assertEqual(data["agent_id"], "node")
+                    self.assertNotIn("prompt", data)
+                else:
+                    self.assertEqual(output.getvalue(), "")
+                    post.assert_not_called()
+
+    async def test_copilot_terminal_readiness_does_not_confuse_trust_with_composer(self):
+        session = self.terminal_session(self.node(mode="github_terminal"))
+        session.ready = False
+        session.stream.feed("Confirm folder trust\r\nDo you trust the files in this folder?\r\n❯ 1. Yes\r\n".encode())
+        self.assertTrue(session.awaiting_trust())
+        self.assertFalse(session.input_ready())
+        session.screen.reset()
+        session.stream.feed("──────────────────────\r\n❯ \r\n──────────────────────".encode())
+        self.assertTrue(session.input_ready())
+        session.ready = True
+        self.assertFalse(session.awaiting_trust())
 
 
 if __name__ == "__main__":

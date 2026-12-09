@@ -1,9 +1,9 @@
-"""Claude Code hook command for agent sessions (stdlib only).
+"""CLI hook command for agent sessions (stdlib only).
 
 Registered for UserPromptSubmit (a turn starts), Stop (a turn ends) and
 Notification (Claude waits for the user: permission prompt, question, idle).
 Tells the Agents backend; only the event name and notification type are sent. Always exits 0 without output, so
-it never blocks or alters Claude's turn.
+it never blocks a turn. Copilot prompt hooks also return the node's intro as context.
 """
 
 import json
@@ -19,6 +19,12 @@ def main() -> None:
         payload = json.loads(sys.stdin.read() or "{}")
     except Exception:
         pass
+    if not isinstance(payload, dict):
+        payload = {}
+    if payload.get("agentId") or payload.get("agent_id"):
+        return
+    if event == "UserPromptSubmit" and os.environ.get("AGENTS_COPILOT_INTRO"):
+        print(json.dumps({"additionalContext": os.environ["AGENTS_COPILOT_INTRO"]}))
     url = os.environ.get("AGENTS_EVENT_URL")
     token = os.environ.get("AGENTS_TELEMETRY_TOKEN")
     agent_id = os.environ.get("AGENT_ID")
@@ -29,7 +35,8 @@ def main() -> None:
         data=json.dumps({
             "agent_id": agent_id,
             "event": event,
-            "notification_type": payload.get("notification_type") if isinstance(payload, dict) else None,
+            "notification_type": payload.get("notification_type") or payload.get("notificationType"),
+            "session_id": payload.get("sessionId") or payload.get("session_id"),
         }).encode(),
         headers={"content-type": "application/json", "x-agents-token": token},
         method="POST",

@@ -1,12 +1,13 @@
 export type Status = "stopped" | "idle" | "busy" | "exited";
-/** terminal: claude in a terminal · headless: claude -p per prompt · github: copilot per prompt · shell: a plain shell (optional startup command)
+/** terminal: claude in a terminal · headless: claude -p per prompt · github_terminal: copilot in a terminal · github: copilot per prompt · shell: a plain shell (optional startup command)
  *  · openrouter: one OpenRouter API call per prompt (text, image or video, saved as a file) */
-export type AgentMode = "terminal" | "headless" | "shell" | "openrouter" | "github";
+export type AgentMode = "terminal" | "headless" | "shell" | "openrouter" | "github" | "github_terminal";
 export type AssistantProvider = "claude" | "github";
 export type OpenRouterOutput = "text" | "image" | "video";
 
 /** One run per prompt with a transcript instead of a terminal. */
 export const runsPerPrompt = (a: { mode: AgentMode }) => a.mode === "headless" || a.mode === "openrouter" || a.mode === "github";
+export const isGitHubAgent = (a: { mode: AgentMode }) => a.mode === "github" || a.mode === "github_terminal";
 
 /** A way to start a new project (e.g. from a GitHub repository); the assistant then sets it up. */
 export interface Kickstart {
@@ -67,7 +68,7 @@ export interface Agent {
   board_y: number | null;
   /** Board group; board_x/board_y are relative to the group while set. */
   group_id: string | null;
-  /** Headless, GitHub and OpenRouter modes use transcripts rather than terminals. */
+  /** Headless modes and OpenRouter use transcripts; terminal modes use xterm. */
   mode: AgentMode;
   permission_mode: PermissionMode;
   allowed_tools: string | null;
@@ -83,7 +84,7 @@ export interface Agent {
   /** system.md. OpenRouter: the system prompt of every run. Claude agents: the intro, appended to
    *  Claude's system prompt (who it is, what to ask for, what the result is and where it goes). */
   system?: string;
-  /** Terminal Claude agent with an intro: it opens the conversation when the session starts. */
+  /** Terminal agent with an intro: it opens the conversation when the session starts. */
   greet?: boolean;
   /** Claude agent: its own project tab next to Inbox (an input point, e.g. a change-request interviewer). */
   show_tab?: boolean;

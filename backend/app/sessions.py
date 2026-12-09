@@ -42,10 +42,13 @@ class Session:
     exited_at: float | None = None
     buffer: bytearray = field(default_factory=bytearray)
     subscribers: set[asyncio.Queue] = field(default_factory=set)
-    hooks: bool = False  # Claude Code Stop hook reports turn ends for this session
+    hooks: bool = False
+    provider: str = "claude"
+    ready: bool = False
+    turn_active: bool = False
     stopping: bool = False  # terminate() was called: the end is "stopped", not an exit code
     job: bool = False  # shell job: the session ends with its command, and that "finishes" the node
-    last_submit_at: float = 0.0  # last UserPromptSubmit hook (claude sessions)
+    last_submit_at: float = 0.0
     # Rendered terminal screen (Claude redraws only changed cells, so the raw output
     # stream doesn't contain dialogs as readable text).
     screen: pyte.Screen | None = None
@@ -78,6 +81,8 @@ class Session:
             self.stream.feed(data)
         except Exception:  # never let the emulator break the session
             pass
+        if self.provider == "github" and self.input_ready() and not self.awaiting_trust():
+            self.ready = True
         if len(self.buffer) > SCROLLBACK_BYTES:
             cut = len(self.buffer) - SCROLLBACK_BYTES
             nl = self.buffer.find(b"\n", cut)
@@ -171,36 +176,52 @@ class Session:
         return re.sub(r"\s+", "", "".join(rows[-lines:])).lower()
 
     def input_ready(self) -> bool:
-        """Claude's input box is on screen (a row starting with the "❯" prompt)."""
+        """The CLI's composer is on screen, excluding numbered dialog choices."""
         rows = [r.strip().strip("│").strip() for r in self.screen.display if r.strip()]
-        return any(r.startswith("❯") for r in rows[-12:])
+        return any(r.startswith("❯") and not (self.provider == "github" and re.match(r"^❯\s*\d+\.", r))
+                   for r in rows[-12:])
 
     async def wait_ready(self, timeout: float = 60.0) -> bool:
-        """Wait until claude shows its input box (or a dialog) and output settled. Output
-        going quiet alone isn't enough: claude shows a blank screen while it boots."""
+        """Wait for the CLI's composer or a trust dialog, with settled output."""
         deadline = time.time() + timeout
         while time.time() < deadline:
             if not self.alive:
                 return False
-            if (self.input_ready() or self.awaiting_trust()) and time.time() - self.last_output_at >= 1.5:
+            ready = self.ready if self.provider == "github" else self.input_ready()
+            if (ready or self.awaiting_trust()) and time.time() - self.last_output_at >= 1.5:
                 return True
             await asyncio.sleep(0.5)
         return False
 
     def awaiting_trust(self) -> bool:
-        """Claude's "trust this folder" dialog is open."""
+        """The CLI's folder-trust dialog is open."""
+        if self.provider == "github":
+            return "trust" in self.screen_bottom(12) and "folder" in self.screen_bottom(12) and not self.ready
         return "trustthisfolder" in self.screen_bottom(12) and "esctocancel" in self.screen_bottom(3)
 
     def awaiting_choice(self) -> bool:
         """A Claude decision dialog is open: permission prompt, question with options,
         plan approval… They all end with "Esc to cancel"; the normal input prompt and a
         working agent ("esc to interrupt") don't."""
+        if self.provider == "github":
+            bottom = self.screen_bottom(12)
+            return self.alive and any(s in bottom for s in ("allowonce", "allowforthissession", "confirmwithenter"))
         return self.alive and self.status() == "idle" and "esctocancel" in self.screen_bottom(3)
 
     def status(self) -> str:
         if not self.alive:
             return "exited"
+        if self.provider == "github":
+            return "busy" if self.turn_active or not self.ready else "idle"
         return "busy" if time.time() - self.last_active_at < BUSY_WINDOW else "idle"
+
+    async def wait_idle(self, timeout: float = 600.0) -> bool:
+        deadline = time.time() + timeout
+        while self.alive and time.time() < deadline:
+            if self.status() == "idle":
+                return True
+            await asyncio.sleep(0.5)
+        return False
 
     async def wait_quiet(self, quiet: float = 3.0, timeout: float = 60.0) -> bool:
         """Wait until there was no output for `quiet` seconds."""
@@ -303,13 +324,19 @@ class SessionManager:
             # Shell node: a service runs its (optional) startup command, e.g. ./start.sh of
             # a dev server, then leaves you a shell; a job runs its command and ends.
             raw_command = command = (agent.get("command") or "").strip()
+        elif agent.get("mode") == "github_terminal":
+            from .copilot import terminal_command
+            raw_command = (agent.get("command") or "copilot").strip()
+            command = terminal_command(agent)
         else:
             raw_command = (agent.get("command") or "claude").strip()
             command = telemetry.wrap_command(raw_command, trigger_source_dirs(agent), agent.get("model"))
             command = with_intro(command, agent)
         # Run the command inside an interactive login shell (so PATH and rc files apply).
         login_shell = f"exec {shlex.quote(shell)} -l -i"
-        if job:
+        if agent.get("mode") == "github_terminal":
+            script = f"exec {command}"
+        elif job:
             script = command
         else:
             script = f"{command}; {login_shell}" if command else login_shell
@@ -322,6 +349,12 @@ class SessionManager:
             **telemetry.session_env(),
         )
         session_env.update(env or {})
+        if agent.get("mode") == "github_terminal":
+            session_env.update(
+                AGENTS_EVENT_URL=telemetry.EVENT_URL,
+                AGENTS_TELEMETRY_TOKEN=telemetry.TOKEN,
+                AGENTS_COPILOT_INTRO=(agent.get("system") or "").strip(),
+            )
         env = session_env
         proc = PtyProcess.spawn(
             [shell, "-l", "-i", "-c", script],
@@ -329,7 +362,8 @@ class SessionManager:
             env=env,
             dimensions=(rows, cols),
         )
-        session = Session(agent_id=agent["id"], proc=proc, hooks=command != raw_command, job=job)
+        session = Session(agent_id=agent["id"], proc=proc, hooks=command != raw_command, job=job,
+                          provider=providers.for_node(agent) or "shell")
         asyncio.get_running_loop().add_reader(proc.fd, session._on_readable)
         self.sessions[agent["id"]] = session
         if job:

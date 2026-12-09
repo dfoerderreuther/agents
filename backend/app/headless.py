@@ -257,8 +257,7 @@ class Runner:
         denied = any(e["kind"] == "result" and e.get("denied") for e in self.entries[-50:] if e["at"] >= self.started_at)
         if quiet:
             if keep and session_id and session_id != agent.get(self.session_key):
-                from . import db
-                db.set_state(agent["id"], self.session_key, session_id)
+                store.set_session(agent["id"], session_id, self.session_key, project_id=agent["project_id"])
             return result
         if result.startswith("failed") or denied:
             from . import notify

@@ -11,7 +11,7 @@ import {
   SettingOutlined,
   StopOutlined,
 } from "@ant-design/icons";
-import { api, runsPerPrompt, type Agent, type Project } from "../lib/api";
+import { api, isGitHubAgent, runsPerPrompt, type Agent, type Project } from "../lib/api";
 import { clockTime, relTime, relativeTo, shortPath, uptime } from "../lib/format";
 import { C } from "../theme";
 import StatusBadge from "./StatusBadge";
@@ -42,7 +42,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
   const { message } = App.useApp();
   const [pending, setPending] = useState<string | null>(null);
   const { status, started_at, exit_code } = agent.runtime;
-  const headless = runsPerPrompt(agent); // claude -p or OpenRouter: transcript, no terminal
+  const headless = runsPerPrompt(agent);
   const isJob = agent.kind === "shell" && agent.run === "job";
   const hasSession = status !== "stopped";
   const running = status === "idle" || status === "busy";
@@ -91,7 +91,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           <span className="path" title={agent.home_dir}>{rel != null ? `./${rel}` : shortPath(agent.home_dir, fsRoot)}</span>
           {agent.kind === "shell" && <Tooltip title={agent.command ? `${isJob ? "Job" : "Service"}: ${agent.command}` : "Shell"}><span>{isJob ? "job" : "shell"}</span></Tooltip>}
           {agent.mode === "headless" && <Tooltip title={`Runs claude -p per prompt · ${agent.permission_mode}${agent.allowed_tools ? ` · ${agent.allowed_tools}` : ""}`}><span>headless</span></Tooltip>}
-          {agent.mode === "github" && <Tooltip title={`Runs GitHub Copilot per prompt · ${agent.permission_mode}`}><span>github</span></Tooltip>}
+          {isGitHubAgent(agent) && <Tooltip title={`GitHub Copilot ${headless ? "per prompt" : "in a live terminal"} · ${agent.permission_mode}`}><span>github{headless ? " · headless" : ""}</span></Tooltip>}
           {agent.mode === "openrouter" && <Tooltip title={`OpenRouter · writes ${agent.output} to ./${agent.output_folder}`}><span>openrouter · {agent.output}</span></Tooltip>}
           {running && started_at && !headless && <span>up {uptime(started_at)}</span>}
           {t?.model ? <span>{t.model}</span> : agent.model && <span>{agent.model}</span>}
@@ -153,7 +153,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           <Tooltip title="Restart">
             <Button type="text" icon={<ReloadOutlined />} loading={pending === "restart"} onClick={() => act("restart", () => api.restart(agent.id))} />
           </Tooltip>
-          <Popconfirm title="Stop this session?" description="The Claude process and its shell are terminated." okText="Stop" okButtonProps={{ danger: true }}
+          <Popconfirm title="Stop this session?" description="The process and its shell are terminated." okText="Stop" okButtonProps={{ danger: true }}
             onConfirm={() => act("stop", () => api.stop(agent.id))}>
             <Tooltip title="Stop">
               <Button type="text" icon={<PauseCircleOutlined />} loading={pending === "stop"} />
@@ -213,7 +213,8 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           {headless ? (
             <Transcript agent={agent} onChange={onChange} />
           ) : hasSession ? (
-            <Terminal agentId={agent.id} accent={agent.color} sessionKey={started_at} />
+            <Terminal agentId={agent.id} accent={agent.color} sessionKey={started_at}
+              multiline={agent.mode === "terminal" || agent.mode === "github_terminal"} />
           ) : (
             <div className="term-empty">
               <div>

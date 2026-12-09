@@ -23,6 +23,7 @@ _HOOK = Path(__file__).with_name("statusline_hook.py")
 _EVENT_HOOK = Path(__file__).with_name("event_hook.py")
 EVENT_URL = f"http://127.0.0.1:{API_PORT}/internal/event"
 SETTINGS_FILE = ROOT / "backend" / ".runtime" / "statusline-settings.json"
+COPILOT_PLUGIN = ROOT / "backend" / ".runtime" / "copilot-plugin"
 
 per_agent: dict[str, dict] = {}
 _limits: dict = {"rate_limits": None, "at": None, "agent_id": None}
@@ -40,6 +41,27 @@ def write_settings() -> None:
         },
     }
     SETTINGS_FILE.write_text(json.dumps(settings))
+    manifest = COPILOT_PLUGIN / ".claude-plugin"
+    hooks = COPILOT_PLUGIN / "hooks"
+    manifest.mkdir(parents=True, exist_ok=True)
+    hooks.mkdir(exist_ok=True)
+    (manifest / "plugin.json").write_text(json.dumps({
+        "name": "agents-lifecycle", "version": "1.0.0", "hooks": "./hooks/hooks.json",
+    }))
+    (hooks / "hooks.json").write_text(json.dumps({
+        "version": 1,
+        "hooks": {
+            ev: [{"type": "command", "bash": f"{py} {shlex.quote(str(_EVENT_HOOK))} {event}", "timeoutSec": 5}]
+            for ev, event in (
+                ("sessionStart", "SessionStart"),
+                ("userPromptSubmitted", "UserPromptSubmit"),
+                ("agentStop", "Stop"),
+                ("sessionEnd", "SessionEnd"),
+                ("Notification", "Notification"),
+                ("permissionRequest", "PermissionRequest"),
+            )
+        },
+    }))
 
 
 def has_model_flag(argv: list[str]) -> bool:

@@ -279,7 +279,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
           items: [
             { key: "agent", icon: <RobotOutlined />, label: "Claude agent", extra: providers.claude ? "terminal or headless" : "disabled or not signed in",
               disabled: !providers.claude, onClick: () => setEditing("agent") },
-            { key: "github", icon: <GithubOutlined />, label: "GitHub Copilot agent", extra: providers.github ? "GitHub Copilot CLI" : "disabled in Settings",
+            { key: "github", icon: <GithubOutlined />, label: "GitHub Copilot agent", extra: providers.github ? "terminal or headless" : "disabled in Settings",
               disabled: !providers.github, onClick: () => setEditing("github") },
             { key: "openrouter", icon: <ApiOutlined />, label: "OpenRouter agent", extra: providers.openrouter ? "text, image or video" : "needs an API key (Settings)",
               disabled: !providers.openrouter, onClick: () => setEditing("openrouter") },

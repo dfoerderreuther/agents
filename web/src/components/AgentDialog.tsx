@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, AutoComplete, Button, ColorPicker, Flex, Form, Input, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag, Typography } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
-import { api, type Agent, type AgentInput, type PermissionMode, type Project } from "../lib/api";
+import { api, isGitHubAgent, runsPerPrompt, type Agent, type AgentInput, type PermissionMode, type Project } from "../lib/api";
 import { SWATCHES, nodeSlug, relativeTo, shortPath, slugify } from "../lib/format";
 import { MONO } from "../theme";
 import OpenRouterFields from "./OpenRouterFields";
@@ -41,7 +41,7 @@ const PERMISSION_OPTIONS: { value: PermissionMode; label: string; hint: string }
 export default function AgentDialog({ agent, kind = "agent", projects, defaultProjectId, fsRoot, position, inline = false, onClose, onSaved, onDeleted }: Props) {
   const isShell = agent ? agent.kind === "shell" : kind === "shell";
   const isOpenRouter = agent ? agent.mode === "openrouter" : kind === "openrouter";
-  const isGitHub = agent ? agent.mode === "github" : kind === "github";
+  const isGitHub = agent ? isGitHubAgent(agent) : kind === "github";
   const [form, setForm] = useState<AgentInput>({
     name: agent?.name ?? "",
     color: agent?.color ?? SWATCHES[Math.floor(Math.random() * SWATCHES.length)],
@@ -51,7 +51,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
     prompt: agent?.prompt ?? "",
     run: agent?.run ?? (isShell ? "service" : null),
     project_id: agent ? agent.project_id : defaultProjectId,
-    mode: agent?.mode ?? (isShell ? "shell" : isOpenRouter ? "openrouter" : isGitHub ? "github" : "terminal"),
+    mode: agent?.mode ?? (isShell ? "shell" : isOpenRouter ? "openrouter" : isGitHub ? "github_terminal" : "terminal"),
     permission_mode: agent?.permission_mode ?? "acceptEdits",
     allowed_tools: agent?.allowed_tools ?? "",
     keep_conversation: agent?.keep_conversation ?? true,
@@ -69,7 +69,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
     } : {}),
   });
   const commandSetsModel = /(^|\s)--model(\s|=)/.test(form.command);
-  const headless = form.mode === "headless" || isGitHub;
+  const headless = runsPerPrompt(form);
   const shell = form.mode === "shell";
   const project = projects.find((p) => p.id === form.project_id);
   const initialSub = agent && project ? relativeTo(agent.home_dir, project.folder) : null;
@@ -236,21 +236,20 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
               options={[{ value: "service", label: "Service" }, { value: "job", label: "Job" }]}
             />
           </Form.Item>
-        ) : isGitHub ? (
-          <Form.Item label="Runs as" extra="Each prompt runs the installed copilot CLI once, using its local login. Replies and tool calls appear in a transcript.">
-            <Input value="GitHub Copilot" disabled />
-          </Form.Item>
         ) : (
           <Form.Item
             label="Runs as"
             extra={headless
-              ? "Each prompt (typed, from a trigger or schedule) runs claude -p once, with no terminal. Same claude login as terminal agents. Shows a transcript instead of a terminal."
-              : "Claude in a live terminal session you can watch and type into."}
+              ? `Each prompt (typed, from a trigger or schedule) runs ${isGitHub ? "copilot" : "claude"} -p once, with no terminal. Uses the same local login as terminal agents. Shows a transcript instead of a terminal.`
+              : `${isGitHub ? "GitHub Copilot" : "Claude"} in a live terminal session you can watch and type into.`}
           >
             <Segmented
               value={form.mode}
               onChange={(v) => set("mode", v as AgentInput["mode"])}
-              options={[
+              options={isGitHub ? [
+                { value: "github_terminal", label: "GitHub Copilot" },
+                { value: "github", label: "GitHub Copilot headless" },
+              ] : [
                 { value: "terminal", label: "Claude" },
                 { value: "headless", label: "Claude headless" },
               ]}
@@ -263,7 +262,9 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
         {!isOpenRouter && <Form.Item
           label={shell ? (form.run === "job" ? "Command" : "Startup command (optional)") : "Command"}
           extra={isGitHub
-            ? <span>Must start with <code>copilot</code>. Prompt, output format and session flags are added per run.</span>
+            ? headless
+              ? <span>Must start with <code>copilot</code>. Prompt, output format and session flags are added per run.</span>
+              : <span>Runs <code>copilot</code> in a live terminal. Model, permissions and lifecycle hooks are added; the conversation resumes at the next start when enabled.</span>
             : headless
             ? <span>Must start with <code>claude</code>; options like <code>--model opus</code> are kept. <code>-p</code>, output format and session flags are added per run.</span>
             : shell
@@ -331,7 +332,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
         {!isOpenRouter && !shell && (
           <Form.Item
             label="Intro (system.md, optional)"
-            extra={<>Who this agent is and how it works, {isGitHub ? "prepended as instructions to every Copilot prompt" : "added to Claude's system prompt for every session and run"}: e.g.
+            extra={<>Who this agent is and how it works, {isGitHub ? "added as instructions to every Copilot prompt" : "added to Claude's system prompt for every session and run"}: e.g.
               what to ask the user for, in which format, and what file the result is and where it goes (<code>./inbox/open</code>). A running session picks up changes when restarted.</>}
           >
             <Input.TextArea
@@ -370,7 +371,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
         </Form.Item>
 </>);
   const runPart = (<>
-        {headless ? (
+        {headless || isGitHub ? (
           <>
             <Flex gap={12}>
               <Form.Item label="Permissions" style={{ width: 230 }}>
@@ -378,9 +379,9 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
                   value={form.permission_mode}
                   onChange={(v) => set("permission_mode", v)}
                   options={isGitHub ? [
-                    { value: "acceptEdits", label: "Accept edits", hint: "Allow file reads and writes; commands need an explicit tool rule." },
+                    { value: "acceptEdits", label: "Accept edits", hint: headless ? "Allow file reads and writes; commands need an explicit tool rule." : "Allow file reads and writes; other requests use Copilot's interactive permissions." },
                     { value: "auto", label: "Assisted approval", hint: "Copilot's safety judge reviews tool requests. It is not a security boundary." },
-                    { value: "dontAsk", label: "Only listed tools", hint: "Allow file reads and the native Copilot rules listed here." },
+                    { value: "dontAsk", label: headless ? "Only listed tools" : "Read and listed tools", hint: headless ? "Allow file reads and the native Copilot rules listed here." : "Allow file reads and listed rules; other requests use Copilot's interactive permissions." },
                     { value: "plan", label: "Plan only", hint: "Copilot plan mode; file writes and shell tools are denied." },
                     { value: "bypassPermissions", label: "Allow all", hint: "Allow tools, paths and URLs without asking, subject to organization policy." },
                   ] : PERMISSION_OPTIONS}
@@ -406,14 +407,15 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             <Flex align="center" gap={12} style={{ marginBottom: 20 }}>
               <Switch size="small" checked={form.keep_conversation} onChange={(v) => set("keep_conversation", v)} />
               <span>
-                Keep the conversation between runs
+                {headless ? "Keep the conversation between runs" : "Resume the conversation when restarted"}
                 <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
-                  Off: every prompt starts fresh, without earlier context.
+                  {headless ? "Off: every prompt starts fresh, without earlier context." : "Off: restarting starts fresh. Turns in a live terminal share context."}
                 </Typography.Text>
               </span>
             </Flex>
           </>
-        ) : (shell && form.run === "job") || isOpenRouter ? null : (
+        ) : null}
+        {headless || (shell && form.run === "job") || isOpenRouter ? null : (
           <Flex align="center" gap={12} style={{ marginBottom: 20 }}>
             <Switch size="small" checked={form.autostart} onChange={(v) => set("autostart", v)} />
             <span>Start automatically when the server starts</span>

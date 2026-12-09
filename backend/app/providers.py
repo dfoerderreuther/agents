@@ -19,7 +19,7 @@ def enabled(provider: str) -> bool:
 
 def for_node(node: dict) -> str | None:
     mode = node.get("mode") or "terminal"
-    return "github" if mode == "github" else "claude" if mode in ("terminal", "headless") else None
+    return "github" if mode in ("github", "github_terminal") else "claude" if mode in ("terminal", "headless") else None
 
 
 def disabled_reason(node: dict) -> str | None:

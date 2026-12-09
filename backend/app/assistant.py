@@ -13,7 +13,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import db, providers, store
+from . import providers, store
 from .auth import mcp_token
 from .config import API_PORT, ROOT
 from .headless import headless
@@ -62,6 +62,7 @@ def agent_for(user_id: str, project: dict, provider: str | None = None) -> dict:
     """A pseudo agent for the headless runner."""
     provider = provider or providers.settings()["assistant_provider"]
     rid = runner_id(user_id, project["id"], provider)
+    state = store.session_state(project, rid)
     system = SYSTEM.format(name=project["name"], id=project["id"], folder=project["folder"])
     command = shlex.join(["claude", "--mcp-config", str(MCP_CONFIG), "--strict-mcp-config", "--append-system-prompt", system])
     if provider == "github":
@@ -76,8 +77,8 @@ def agent_for(user_id: str, project: dict, provider: str | None = None) -> dict:
         "home_dir": project["folder"], "workdir": ".", "command": command, "model": None,
         "system": system if provider == "github" else "",
         "permission_mode": "dontAsk", "allowed_tools": "agents" if provider == "github" else ALLOWED_TOOLS, "keep_conversation": True,
-        "claude_session": db.get_state(rid, "claude_session"),
-        "copilot_session": db.get_state(rid, "copilot_session"),
+        "claude_session": state.get("claude_session"),
+        "copilot_session": state.get("copilot_session"),
     }
 
 
@@ -102,6 +103,6 @@ async def send(user_id: str, project_id: str, text: str, shown: str | None = Non
 
 def reset(user_id: str, project_id: str) -> None:
     rid = runner_id(user_id, project_id)
-    db.set_state(rid, "claude_session", None)
-    db.set_state(rid, "copilot_session", None)
+    store.set_session(rid, None, "claude_session", project_id=project_id)
+    store.set_session(rid, None, "copilot_session", project_id=project_id)
     runner(user_id, project_id).clear()

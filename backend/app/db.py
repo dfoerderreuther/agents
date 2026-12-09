@@ -88,9 +88,6 @@ def init() -> None:
             )"""
         )
         c.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        c.execute(
-            "CREATE TABLE IF NOT EXISTS node_state (node_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (node_id, key))"
-        )
         # migrations for databases created by earlier versions
         cols = {r["name"] for r in c.execute("PRAGMA table_info(agents)")}
         if "project_id" not in cols:
@@ -152,25 +149,6 @@ def unregister_project(project_id: str) -> None:
 def set_project_position(project_id: str, position: int) -> None:
     with conn() as c:
         c.execute("UPDATE projects SET position = ? WHERE id = ?", (position, project_id))
-
-
-# --- runtime state per node (not configuration: stays out of the project folder) --------------
-def get_state(node_id: str, key: str):
-    with conn() as c:
-        row = c.execute("SELECT value FROM node_state WHERE node_id = ? AND key = ?", (node_id, key)).fetchone()
-    return json.loads(row["value"]) if row else None
-
-
-def set_state(node_id: str, key: str, value) -> None:
-    with conn() as c:
-        if value is None:
-            c.execute("DELETE FROM node_state WHERE node_id = ? AND key = ?", (node_id, key))
-        else:
-            c.execute(
-                "INSERT INTO node_state (node_id, key, value) VALUES (?, ?, ?) "
-                "ON CONFLICT(node_id, key) DO UPDATE SET value = excluded.value",
-                (node_id, key, json.dumps(value)),
-            )
 
 
 # --- legacy tables (before .agentsproject), read once for the migration ------------------------

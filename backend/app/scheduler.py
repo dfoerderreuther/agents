@@ -119,12 +119,15 @@ async def run_prompt(node_id: str, text: str | None = None, source: str = "manua
             ready = await (session.wait_ready(timeout=60) if session.hooks else session.wait_quiet(quiet=3.0, timeout=45))
             if not ready:
                 return _record(node_id, source, "failed: session did not become ready")
-        elif session.status() == "busy":
-            if not await session.wait_quiet(quiet=5.0, timeout=600):
+        cli = "Copilot" if node["mode"] == "github_terminal" else "Claude"
+        if session.awaiting_trust():
+            return _record(node_id, source, f"skipped: {cli} is asking to trust this folder; open the terminal and confirm once")
+        if session.status() == "busy":
+            idle = await (session.wait_idle(timeout=600) if node["mode"] == "github_terminal"
+                          else session.wait_quiet(quiet=5.0, timeout=600))
+            if not idle:
                 return _record(node_id, source, "skipped: agent stayed busy for 10 min")
 
-        if session.awaiting_trust():
-            return _record(node_id, source, "skipped: Claude is asking to trust this folder; open the terminal and confirm once")
         sent_at = time.time()
         await session.send_prompt(prompt)
         if session.hooks:
@@ -137,7 +140,7 @@ async def run_prompt(node_id: str, text: str | None = None, source: str = "manua
                 if attempt == 0 and session.alive:
                     log.info("prompt for %s not submitted yet, pressing Enter again", node_id)
                     session.write(b"\r")
-            return _record(node_id, source, "failed: claude did not accept the prompt (check the terminal)")
+            return _record(node_id, source, f"failed: {cli.lower()} did not accept the prompt (check the terminal)")
         return _record(node_id, source, "sent")
 
 

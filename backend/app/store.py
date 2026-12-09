@@ -9,7 +9,8 @@
 
 The files are the configuration: the app keeps a cache, writes through it and reloads a
 project when its files change on disk (edited by hand, git checkout, ...). The database
-only remembers which folders are projects, plus runtime state (Claude session ids).
+only remembers which folders are projects. Conversation state stays in
+.agentsproject/.runtime/conversations/.
 
 Nodes are agents (Claude in a terminal or headless), shells (a service or a job) and
 triggers. Triggers reference other nodes by folder name (slug); every node also has a
@@ -22,6 +23,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import unicodedata
 import uuid
 from pathlib import Path
@@ -34,6 +36,7 @@ from . import db
 log = logging.getLogger("agents.store")
 
 DIR = ".agentsproject"
+_session_lock = threading.Lock()
 KINDS = ("agent", "shell", "trigger")
 OPENROUTER_OUTPUTS = ("text", "image", "video")
 TRIGGER_WHEN = ("after", "schedule", "watch", "inbox")
@@ -231,14 +234,15 @@ def _load_node(project: dict, d: Path) -> dict:
         }
     workdir = str(cfg.get("workdir") or ".").strip("/") or "."
     home = (Path(project["folder"]) / workdir).resolve() if workdir != "." else Path(project["folder"])
+    state = session_state(project, node_id)
     node = base | {
         "color": str(cfg.get("color") or "#7c9cff"),
         "workdir": workdir,
         "home_dir": str(home),
-        "command": str(cfg.get("command") if cfg.get("command") is not None else ("" if kind == "shell" else "copilot" if cfg.get("mode") == "github" else "claude")),
+        "command": str(cfg.get("command") if cfg.get("command") is not None else ("" if kind == "shell" else "copilot" if cfg.get("mode") in ("github", "github_terminal") else "claude")),
         "autostart": _bool(cfg.get("autostart")),
-        "claude_session": db.get_state(node_id, "claude_session"),
-        "copilot_session": db.get_state(node_id, "copilot_session"),
+        "claude_session": state.get("claude_session"),
+        "copilot_session": state.get("copilot_session"),
     }
     if kind == "shell":
         run = cfg.get("run") or "service"
@@ -265,7 +269,7 @@ def _load_node(project: dict, d: Path) -> dict:
             "notify_input": cfg.get("notify_input") if cfg.get("notify_input") in ("auto", "on", "off") else "auto",
         }
     return node | {
-        "mode": mode if mode in ("terminal", "headless", "github") else "terminal",
+        "mode": mode if mode in ("terminal", "headless", "github", "github_terminal") else "terminal",
         "run": None,
         "model": cfg.get("model") or None,
         "permission_mode": cfg.get("permission_mode") or "acceptEdits",
@@ -509,10 +513,10 @@ def _config_of(p: dict, n: dict) -> dict:
     else:
         for k in _AGENT_KEYS:
             cfg[k] = n.get(k)
-        if cfg.get("mode") not in ("headless", "github"):
+        if cfg.get("mode") not in ("headless", "github", "github_terminal"):
             for k in ("permission_mode", "allowed_tools", "keep_conversation"):
                 cfg.pop(k, None)
-        else:
+        if cfg.get("mode") in ("headless", "github"):
             cfg.pop("greet", None)  # terminal only
         for k in ("greet", "show_tab"):
             if not cfg.get(k):
@@ -642,8 +646,7 @@ def delete_node(node_id: str) -> None:
             t["source_id"] = None if t.get("source_id") == node_id else t.get("source_id")
             t["target_ids"] = [x for x in t.get("target_ids") or [] if x != node_id]
             _save_node_config(p, t)
-    db.set_state(node_id, "claude_session", None)
-    db.set_state(node_id, "copilot_session", None)
+    _session_path(p, node_id).unlink(missing_ok=True)
     _reload(cur["project_id"])
 
 
@@ -663,9 +666,34 @@ def set_claude_session(node_id: str, session: str | None) -> None:
     set_session(node_id, session)
 
 
-def set_session(node_id: str, session: str | None, key: str = "claude_session") -> None:
-    db.set_state(node_id, key, session)
-    for p in _projects.values():
+def _session_path(project: dict, node_id: str) -> Path:
+    return _apdir(project["folder"]) / ".runtime" / "conversations" / f"{node_id}.yaml"
+
+
+def session_state(project: dict, node_id: str) -> dict:
+    return _read_yaml(_session_path(project, node_id))
+
+
+def set_session(node_id: str, session: str | None, key: str = "claude_session", *, project_id: str | None = None) -> None:
+    p = _projects.get(project_id) if project_id else next((p for p in _projects.values() if node_id in p["_nodes"]), None)
+    if not p:
+        return
+    with _session_lock:
+        state = session_state(p, node_id)
+        if session is None:
+            state.pop(key, None)
+        else:
+            state[key] = session
+        path = _session_path(p, node_id)
+        if state:
+            root = _apdir(p["folder"])
+            gi = root / ".gitignore"
+            text = _read_text(gi)
+            if ".runtime/" not in text.splitlines():
+                _write(gi, text + ("" if not text or text.endswith("\n") else "\n") + ".runtime/\n")
+            _write_yaml(path, state)
+        else:
+            path.unlink(missing_ok=True)
         if node_id in p["_nodes"]:
             p["_nodes"][node_id][key] = session
 
@@ -784,8 +812,6 @@ def _migrate_legacy(row: dict) -> None:
         p["_nodes"][n["id"]] = n
         layout = {"x": round(a["board_x"]) if a["board_x"] is not None else None, "y": round(a["board_y"]) if a["board_y"] is not None else None, "group": a["group_id"], "collapsed": bool(a["collapsed"]) or None}
         p["_board"]["nodes"][n["slug"]] = {k: v for k, v in layout.items() if v is not None}
-        if a.get("claude_session"):
-            db.set_state(a["id"], "claude_session", a["claude_session"])
     for a in legacy["agents"]:
         if a["cron_expr"] and (a["cron_prompt"] or "").strip():  # the schedule becomes a trigger node
             # The scheduled prompt is the agent's work: it becomes the agent's prompt.md, and the

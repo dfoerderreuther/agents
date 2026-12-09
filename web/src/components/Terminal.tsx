@@ -2,17 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { handleTerminalKey } from "../lib/terminalKeys";
 
 interface Props {
   agentId: string;
   accent: string;
   /** Changes whenever a new process is started, forcing a reconnect. */
   sessionKey: number | null;
+  multiline?: boolean;
 }
 
 type Conn = "connecting" | "open" | "closed";
 
-export default function Terminal({ agentId, accent, sessionKey }: Props) {
+export default function Terminal({ agentId, accent, sessionKey, multiline = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const [conn, setConn] = useState<Conn>("connecting");
@@ -54,6 +56,8 @@ export default function Terminal({ agentId, accent, sessionKey }: Props) {
     ws.binaryType = "arraybuffer";
 
     const send = (msg: object) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
+    term.attachCustomKeyEventHandler((event) =>
+      handleTerminalKey(event, (data) => send({ type: "input", data }), multiline));
     const sendSize = () => send({ type: "resize", cols: term.cols, rows: term.rows });
 
     const doFit = () => {
@@ -97,7 +101,7 @@ export default function Terminal({ agentId, accent, sessionKey }: Props) {
       termRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentId, sessionKey]);
+  }, [agentId, sessionKey, multiline]);
 
   useEffect(() => {
     const t = termRef.current;

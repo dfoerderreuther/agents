@@ -95,8 +95,8 @@ my-project/
   inbox/open/             default inbox folder
 ```
 
-- The app only keeps a registry of project folders (and runtime state such as Claude session ids)
-  in its database. Everything else is read from these files and re-read within a few seconds when
+- The app keeps the project registry and global settings in its database. Conversation session ids
+  live in `.agentsproject/.runtime/conversations/`. Configuration is re-read within a few seconds when
   they change on disk, whether you edit them by hand, pull them with git or an agent writes them.
 - Nodes reference each other by folder name (`source:`, `targets:`). Renaming a node renames its
   folder and updates the triggers that point to it.
@@ -262,19 +262,31 @@ and *New conversation*.
 
 ## GitHub Copilot agents
 
-**New node → GitHub Copilot agent** creates a transcript-based agent using the installed `copilot` CLI
+**New node → GitHub Copilot agent** creates a live terminal agent using the installed `copilot` CLI
 and its local login (`copilot login` on the host). Claude and GitHub nodes can coexist in a project
 and use the same prompts, schedules and triggers.
 
-- **Command** starts with `copilot`; the app supplies the prompt, JSON output format and session flags.
+- **Runs as** selects **GitHub Copilot** (a persistent xterm terminal) or **GitHub Copilot headless**
+  (one CLI run per prompt with a transcript). Existing GitHub nodes keep their headless mode.
+  Switch modes in the node's configuration; switching stops the previous execution.
+- Terminal agents have **Start**, **Stop**, **Restart**, automatic startup and an optional opening
+  greeting, like Claude. You can type directly into the terminal and answer permissions or questions.
+  Confirm folder trust in the terminal once before unattended prompts can be sent.
+  Exiting Copilot ends its terminal session, so subsequent prompts cannot reach a leftover shell.
+- **Command** starts with `copilot`; the app adds model, permissions and session flags.
+  Headless runs also get a prompt and JSON output format.
   Leave **Model** empty to use Copilot's configured default, or enter a Copilot model ID.
-- **Intro** (`system.md`) is prepended as instructions to every prompt. **Keep the conversation**
-  resumes the same Copilot session; **New conversation** makes the next run start fresh.
+- **Intro** (`system.md`) is added as instructions to every prompt. **Keep the conversation**
+  resumes the same Copilot session between headless runs or terminal restarts.
+  Headless **New conversation** makes the next run start fresh.
 - **Permissions** use native Copilot rules, one per line under **Also allow**, e.g. `shell(npm test)`.
   *Accept edits* allows reads and file writes; *Assisted approval* uses Copilot's safety judge;
   *Only listed tools* allows reads and explicit rules; *Plan only* selects plan mode and denies
   shell/file-write tools; *Allow all* permits tools, paths and URLs, subject to organization policy.
-- Replies, tool calls, errors and duration appear in the transcript. Runs can be cancelled.
+- Terminal lifecycle hooks track typed and automated turns for history, input notifications and
+  *After* triggers. They are loaded through an app-owned plugin in `backend/.runtime/`, without
+  changing your Copilot settings or the project's hooks.
+- Headless replies, tool calls, errors and duration appear in the transcript. Runs can be cancelled.
   GitHub runs do not report Claude subscription usage or a dollar cost.
 
 Admins choose what the assistant runs on in **Settings → Assistant**: **Claude** (the default)
@@ -499,12 +511,17 @@ Everything personal stays local and is excluded by `.gitignore`:
 |---|---|
 | `.env` | `BETTER_AUTH_SECRET` and your local configuration |
 | `auth/auth.db` | user accounts, password hashes, sessions |
-| `backend/agents.db` | the list of project folders, Claude session ids, settings incl. the ntfy token and OpenRouter API keys (older databases also keep the pre-migration tables) |
+| `backend/agents.db` | the list of project folders and settings incl. the ntfy token and OpenRouter API keys (older databases also keep the pre-migration tables) |
+| `<project>/.agentsproject/.runtime/conversations/` | Claude and Copilot session ids for nodes and the configuration assistant, ignored by git |
 | `backend/.runtime/` | generated hook settings (local paths) and headless transcripts (prompts and output) |
 | `.run/` | `start.sh` pid file and the dev log |
 
 Node configuration and prompts are not in this repository: they live in each project's own
 `.agentsproject/` folder, next to that project's files.
+
+Conversation state is stored in one YAML file per node or assistant conversation under
+`.agentsproject/.runtime/conversations/`. Existing database session ids are not migrated;
+the first run after this change starts a new conversation.
 
 Your Claude login is not stored here: the `claude` CLI keeps it (on macOS in the Keychain), and
 agents use it as-is. The repository contains no accounts, paths or tokens; the only built-in

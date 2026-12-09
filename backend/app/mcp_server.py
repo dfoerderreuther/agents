@@ -106,7 +106,8 @@ async def _trigger(ref: str, project: str | None = None) -> dict:
 def _type_of(n: dict) -> str:
     if n["kind"] == "shell":
         return f"shell {n.get('run') or 'service'}"
-    return {"headless": "claude headless", "openrouter": "openrouter", "terminal": "claude"}.get(n["mode"], n["mode"])
+    return {"headless": "claude headless", "openrouter": "openrouter", "terminal": "claude",
+            "github_terminal": "github", "github": "github headless"}.get(n["mode"], n["mode"])
 
 
 def _node_out(n: dict, project_folder: str | None = None) -> dict:
@@ -122,7 +123,7 @@ def _node_out(n: dict, project_folder: str | None = None) -> dict:
     else:
         out |= {"model": n.get("model"), "command": n.get("command"), "system": n.get("system") or "", "greet": n.get("greet", False),
                 "show_tab": n.get("show_tab", False)}
-        if n["mode"] in ("headless", "github"):
+        if n["mode"] in ("headless", "github", "github_terminal"):
             out |= {"permission_mode": n.get("permission_mode"), "allowed_tools": n.get("allowed_tools")}
     return out
 
@@ -189,7 +190,7 @@ async def get_history(project: str, node: str | None = None, limit: int = 30) ->
 
 @server.tool()
 async def get_transcript(node: str, limit: int = 30) -> list[dict]:
-    """The last entries of a headless Claude or OpenRouter agent's transcript (prompts, replies,
+    """The last entries of a headless Claude, GitHub Copilot or OpenRouter transcript (prompts, replies,
     tool calls, files written, results)."""
     n = await _node(node)
     t = await _call("GET", f"/api/agents/{n['id']}/transcript")
@@ -218,14 +219,15 @@ async def preview_trigger_prompt(project: str, prompt: str, when: Literal["after
 
 
 # --- change ----------------------------------------------------------------------------
-NodeType = Literal["claude", "claude_headless", "github", "openrouter", "shell_job", "shell_service"]
+NodeType = Literal["claude", "claude_headless", "github", "github_headless", "openrouter", "shell_job", "shell_service"]
 
 
 def _mode_fields(type_: NodeType) -> dict:
     return {
         "claude": {"mode": "terminal", "run": None},
         "claude_headless": {"mode": "headless", "run": None},
-        "github": {"mode": "github", "run": None, "command": "copilot"},
+        "github": {"mode": "github_terminal", "run": None, "command": "copilot"},
+        "github_headless": {"mode": "github", "run": None, "command": "copilot"},
         "openrouter": {"mode": "openrouter", "run": None, "command": ""},
         "shell_job": {"mode": "shell", "run": "job"},
         "shell_service": {"mode": "shell", "run": "service"},
@@ -260,15 +262,15 @@ async def create_node(
     y: float | None = None,
 ) -> dict:
     """Create a node.
-    type: claude (live terminal session), claude_headless (claude -p per prompt), github (GitHub Copilot CLI
-    per prompt with a transcript and optional conversation reuse), openrouter (one
+    type: claude (live terminal session), claude_headless (claude -p per prompt), github (GitHub Copilot
+    in a live terminal), github_headless (Copilot per prompt with a transcript and optional conversation reuse), openrouter (one
     OpenRouter generation per prompt: needs model and output; system = system prompt, prompt = user
     prompt), shell_job (runs command once per trigger), shell_service (keeps running, e.g. a server).
-    prompt: the node's prompt.md (what it does when run). system: for Claude agents the intro (system.md),
-    added to Claude's system prompt: who the agent is, what it asks the user for and in which format, what
-    the result is and where it goes (e.g. a file in ./inbox/open). greet: a terminal Claude agent opens the
+    prompt: the node's prompt.md (what it does when run). system: for CLI agents the intro (system.md),
+    added as instructions: who the agent is, what it asks the user for and in which format, what
+    the result is and where it goes (e.g. a file in ./inbox/open). greet: a terminal agent opens the
     conversation itself when its session starts (with an intro: greets and asks; without: prompt.md is the
-    first message). show_tab: a Claude agent people talk to (e.g. a change-request interviewer) gets its own
+    first message). show_tab: an agent people talk to (e.g. a change-request interviewer) gets its own
     project tab next to Inbox. model: Claude alias (opus, sonnet, haiku) or
     a Copilot model id (empty uses its configured default), or an OpenRouter model id (see list_openrouter_models).
     GitHub permissions: acceptEdits allows file writes, auto uses assisted approval, dontAsk allows only

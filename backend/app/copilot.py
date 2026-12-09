@@ -11,7 +11,7 @@ _DROP_FLAGS = {"--continue", "--silent", "-s", "--autopilot", "--plan"}
 _DROP_VALUES = {"-p", "--prompt", "-i", "--interactive", "-r", "--resume", "--session-id", "--output-format", "--stream", "--mode"}
 
 
-def build_argv(agent: dict, resume_id: str | None, new_id: str | None) -> list[str]:
+def build_argv(agent: dict, resume_id: str | None, new_id: str | None, *, terminal: bool = False) -> list[str]:
     argv = shlex.split(agent.get("command") or "copilot")
     if not argv or os.path.basename(argv[0]) != "copilot":
         raise ValueError("GitHub mode needs a command that starts with copilot")
@@ -26,7 +26,8 @@ def build_argv(agent: dict, resume_id: str | None, new_id: str | None) -> list[s
             out.append(arg)
     if agent.get("model") and not any(a == "--model" or a.startswith("--model=") for a in out):
         out += ["--model", agent["model"]]
-    out += ["--output-format", "json", "--stream", "off", "--no-ask-user"]
+    if not terminal:
+        out += ["--output-format", "json", "--stream", "off", "--no-ask-user"]
     mode = agent.get("permission_mode") or "acceptEdits"
     out += ["--allow-tool", "read"]
     if mode == "acceptEdits":
@@ -47,6 +48,20 @@ def build_argv(agent: dict, resume_id: str | None, new_id: str | None) -> list[s
     elif new_id:
         out += ["--session-id", new_id]
     return out
+
+
+def terminal_command(agent: dict) -> str:
+    from . import telemetry
+    from .sessions import GREETING
+
+    resume_id = agent.get("copilot_session") if agent.get("keep_conversation", True) else None
+    argv = build_argv(agent, resume_id, None, terminal=True)
+    argv += ["--plugin-dir", str(telemetry.COPILOT_PLUGIN)]
+    if agent.get("greet"):
+        opening = GREETING if (agent.get("system") or "").strip() else (agent.get("prompt") or "").strip()
+        if opening:
+            argv += ["--interactive", opening]
+    return shlex.join(argv)
 
 
 class CopilotRunner(Runner):
