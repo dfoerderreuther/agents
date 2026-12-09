@@ -18,6 +18,7 @@ import StatusBadge from "./StatusBadge";
 import Terminal from "./Terminal";
 import Transcript from "./Transcript";
 import { meterColor } from "./UsageWidget";
+import NodeIcon from "./NodeIcon";
 
 interface Props {
   agent: Agent;
@@ -71,6 +72,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
         />
       )}
       <span className="agent-bar" style={{ background: agent.color, boxShadow: `0 0 14px ${agent.color}66` }} />
+      <NodeIcon node={agent} />
       <div style={{ minWidth: 0, flex: 1 }}>
         <Flex align="center" gap={10}>
           <Typography.Text strong ellipsis style={{ fontSize: 15 }}>{agent.name}</Typography.Text>
@@ -91,7 +93,7 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
           <span className="path" title={agent.home_dir}>{rel != null ? `./${rel}` : shortPath(agent.home_dir, fsRoot)}</span>
           {agent.kind === "shell" && <Tooltip title={agent.command ? `${isJob ? "Job" : "Service"}: ${agent.command}` : "Shell"}><span>{isJob ? "job" : "shell"}</span></Tooltip>}
           {agent.mode === "headless" && <Tooltip title={`Runs claude -p per prompt · ${agent.permission_mode}${agent.allowed_tools ? ` · ${agent.allowed_tools}` : ""}`}><span>headless</span></Tooltip>}
-          {isGitHubAgent(agent) && <Tooltip title={`GitHub Copilot ${headless ? "per prompt" : "in a live terminal"} · ${agent.permission_mode}`}><span>github{headless ? " · headless" : ""}</span></Tooltip>}
+          {isGitHubAgent(agent) && <Tooltip title={`GitHub Copilot ${headless ? "per prompt" : "in a live terminal"} · ${agent.permission_mode}`}><span>copilot{headless ? " -p" : ""}</span></Tooltip>}
           {agent.mode === "openrouter" && <Tooltip title={`OpenRouter · writes ${agent.output} to ./${agent.output_folder}`}><span>openrouter · {agent.output}</span></Tooltip>}
           {running && started_at && !headless && <span>up {uptime(started_at)}</span>}
           {t?.model ? <span>{t.model}</span> : agent.model && <span>{agent.model}</span>}

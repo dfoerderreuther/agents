@@ -10,17 +10,20 @@ interface Props {
   /** Changes whenever a new process is started, forcing a reconnect. */
   sessionKey: number | null;
   multiline?: boolean;
+  /** Alternate authenticated PTY endpoint, e.g. a project-root shell. */
+  socketPath?: string;
 }
 
 type Conn = "connecting" | "open" | "closed";
 
-export default function Terminal({ agentId, accent, sessionKey, multiline = false }: Props) {
+export default function Terminal({ agentId, accent, sessionKey, multiline = false, socketPath }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const [conn, setConn] = useState<Conn>("connecting");
 
   useEffect(() => {
     if (!host.current) return;
+    setConn("connecting");
     const term = new XTerm({
       fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace',
       fontSize: 13,
@@ -52,7 +55,7 @@ export default function Terminal({ agentId, accent, sessionKey, multiline = fals
     termRef.current = term;
 
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws/agents/${agentId}/terminal`);
+    const ws = new WebSocket(`${proto}://${location.host}${socketPath ?? `/ws/agents/${agentId}/terminal`}`);
     ws.binaryType = "arraybuffer";
 
     const send = (msg: object) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
@@ -101,7 +104,7 @@ export default function Terminal({ agentId, accent, sessionKey, multiline = fals
       termRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentId, sessionKey, multiline]);
+  }, [agentId, sessionKey, multiline, socketPath]);
 
   useEffect(() => {
     const t = termRef.current;

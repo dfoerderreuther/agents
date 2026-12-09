@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { App, Button, Flex, Input, Modal, Popconfirm, Segmented, Switch, Tag, Tooltip, Typography } from "antd";
+import { App, Button, Flex, Input, Modal, Popconfirm, Switch, Tabs, Tag, Tooltip, Typography } from "antd";
 import {
   CaretDownFilled,
   CaretRightFilled,
@@ -13,6 +13,8 @@ import {
   BranchesOutlined,
   SafetyOutlined,
   ReloadOutlined,
+  CodeOutlined,
+  FolderOpenOutlined,
 } from "@ant-design/icons";
 import { Tree, type NodeApi, type NodeRendererProps, type TreeApi } from "react-arborist";
 import { api, type FileEntry, type Project, type RepositoryInfo } from "../lib/api";
@@ -20,6 +22,7 @@ import { needsRepositoryExclusion, repositoryBadge, shouldSuggestExclusion } fro
 import FileViewer from "./FileViewer";
 import ErrorBoundary from "./ErrorBoundary";
 import { GitDiff, GitPanel } from "./GitPanel";
+import Terminal from "./Terminal";
 
 interface Props {
   project: Project;
@@ -81,7 +84,9 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
   const [selected, setSelected] = useState<FNode | null>(null);
   const [open, setOpen] = useState<string | null>(initialPath ?? null); // file shown in the viewer
   const [showHidden, setShowHidden] = useState(false);
-  const [tab, setTab] = useState<"files" | "git">("files");
+  const [tab, setTab] = useState<"files" | "git" | "shell">("files");
+  const [shellOpened, setShellOpened] = useState(false);
+  const [shellKey, setShellKey] = useState(0);
   const [diffOf, setDiffOf] = useState<string | null>(null); // file whose diff the git tab shows
   const [repo, setRepo] = useState(""); // git repository folder inside the project
   const [creating, setCreating] = useState<{ dir: boolean; parent: string } | null>(null);
@@ -122,6 +127,8 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
     setSuggestion(null);
     setSelected(null);
     setData([]);
+    setTab("files");
+    setShellOpened(false);
     load("");
   }, [load]);
 
@@ -289,15 +296,22 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
   const content = (
     <>
       <div className={onClose ? "fb" : "fb fb-inline"}>
+        <Tabs
+          className="fb-tabs"
+          size="small"
+          activeKey={tab}
+          onChange={(v) => guard(() => {
+            setTab(v as "files" | "git" | "shell");
+            if (v === "shell") setShellOpened(true);
+          })}
+          items={[
+            { key: "files", label: <span><FolderOpenOutlined /> Files</span> },
+            { key: "git", label: <span><BranchesOutlined /> GIT</span> },
+            { key: "shell", label: <span><CodeOutlined /> Shell</span> },
+          ]}
+        />
+        <div className="fb-columns" style={{ display: tab === "shell" ? "none" : "flex" }}>
         <div className="fb-side">
-          <Segmented
-            className="fb-tabs"
-            block
-            size="small"
-            value={tab}
-            onChange={(v) => setTab(v as "files" | "git")}
-            options={[{ label: "Files", value: "files" }, { label: "Git", value: "git" }]}
-          />
           {tab === "git" ? (
             <GitPanel project={project.id} repo={repo} onRepo={setRepo} active={diffOf} onShow={setDiffOf} />
           ) : (
@@ -393,6 +407,18 @@ export default function FileBrowser({ project, onClose, initialPath }: Props) {
             </div>
           )}
         </div>
+        </div>
+        {shellOpened && (
+          <div className="fb-shell" style={{ display: tab === "shell" ? "flex" : "none" }}>
+            <Flex align="center" gap={8} className="fb-shell-head">
+              <Typography.Text className="mono" type="secondary" ellipsis title={project.folder} style={{ flex: 1 }}>{project.folder}</Typography.Text>
+              <Button size="small" icon={<ReloadOutlined />} onClick={() => setShellKey((key) => key + 1)}>Reconnect</Button>
+            </Flex>
+            <div className="fb-shell-body">
+              <Terminal agentId={project.id} accent={project.color} sessionKey={shellKey} socketPath={`/ws/projects/${encodeURIComponent(project.id)}/shell`} />
+            </div>
+          </div>
+        )}
       </div>
 
       <Modal

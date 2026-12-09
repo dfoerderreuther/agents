@@ -369,7 +369,7 @@ class SessionManager:
         if job:
             from . import triggers
             triggers.on_turn_start(agent["id"])
-        elif agent["mode"] == "shell":  # a service: its session is the run
+        elif agent["mode"] == "shell" and not agent.get("project_shell"):  # a service: its session is the run
             from . import history
             history.begin(agent["id"], default="manual")
         return session

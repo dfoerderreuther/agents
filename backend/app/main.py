@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -1029,6 +1030,9 @@ async def delete_project(project_id: str, _: dict = Depends(require_user)):
         if n["project_id"] == project_id:
             await manager.remove(n["id"])
             await headless.remove(n["id"])
+    for session_id in list(manager.sessions):
+        if session_id.startswith(_project_shell_prefix(project_id)):
+            await manager.remove(session_id)
     store.unregister_project(project_id)
     sync_schedules()
 
@@ -1077,6 +1081,35 @@ async def fs_mkdir(body: MkdirIn, _: dict = Depends(require_user)):
 
 
 # --- terminal websocket ----------------------------------------------------------
+def _project_shell_prefix(project_id: str) -> str:
+    return "project-shell-" + hashlib.sha256(project_id.encode()).hexdigest()[:24] + "-"
+
+
+@app.websocket("/ws/projects/{project_id}/shell")
+async def project_shell(ws: WebSocket, project_id: str):
+    user = await ws_user(ws)
+    if not user or not user.get("id"):
+        await ws.close(code=4401)
+        return
+    try:
+        root = files._root(project_id)
+    except HTTPException:
+        await ws.close(code=4404)
+        return
+    session_id = _project_shell_prefix(project_id) + hashlib.sha256(str(user["id"]).encode()).hexdigest()[:24]
+    try:
+        session = manager.start({
+            "id": session_id, "name": "Project shell", "project_id": project_id,
+            "mode": "shell", "run": "service", "command": "", "home_dir": str(root),
+            "project_shell": True,
+        })
+    except (OSError, store.StoreError):
+        log.exception("cannot start shell for project %s", project_id)
+        await ws.close(code=4500)
+        return
+    await _terminal_connection(ws, session, close_on_exit=True)
+
+
 @app.websocket("/ws/agents/{agent_id}/terminal")
 async def terminal(ws: WebSocket, agent_id: str):
     if not await ws_user(ws):
@@ -1086,6 +1119,10 @@ async def terminal(ws: WebSocket, agent_id: str):
     if not session:
         await ws.close(code=4404)
         return
+    await _terminal_connection(ws, session)
+
+
+async def _terminal_connection(ws: WebSocket, session, *, close_on_exit: bool = False):
     await ws.accept()
     queue = session.attach()
 
@@ -1094,6 +1131,8 @@ async def terminal(ws: WebSocket, agent_id: str):
             item = await queue.get()
             if item is None:
                 await ws.send_text(json.dumps({"type": "exit", "code": session.exit_code}))
+                if close_on_exit:
+                    await ws.close()
                 return
             await ws.send_bytes(item)
 

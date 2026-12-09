@@ -131,6 +131,11 @@ an anchored, literal folder rule to the nearest parent repository's `.gitignore`
 project (or the project folder when it has no Git root). No is remembered in
 `.agentsproject/.runtime/repositories.json`; the warning badge and manual action remain.
 
+The full-width **Files | GIT | Shell** tabs sit above the file/Git columns. **Shell** opens
+an xterm terminal in the project root, with a separate persistent shell per signed-in user
+and project. Switching tabs or reopening Files keeps the process running; **Reconnect**
+reattaches to it, or starts a fresh shell after `exit`. Removing the project stops its shells.
+
 Already tracked or staged software requires a second confirmation before removal from the
 parent index. Files stay on disk. Commit the staged removals and `.gitignore` in the parent;
 reverting those removals restores parent tracking without overwriting software files.

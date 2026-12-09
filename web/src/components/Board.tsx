@@ -44,6 +44,7 @@ import { SWATCHES, clockTime, relTime, relativeTo, shortPath } from "../lib/form
 import { C } from "../theme";
 import StatusBadge from "./StatusBadge";
 import { meterColor } from "./UsageWidget";
+import NodeIcon from "./NodeIcon";
 
 type AgentNodeData = { agent: Agent; project?: Project; fsRoot: string; showProject: boolean; scheduled: number | null };
 type AgentNode = Node<AgentNodeData, "agent">;
@@ -100,7 +101,7 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
   const running = status === "idle" || status === "busy";
   const rel = project ? relativeTo(agent.home_dir, project.folder) : null;
   const ctx = running ? agent.telemetry?.context_pct : null;
-  const tag = agent.kind === "shell" ? (agent.run === "job" ? "job" : ">_") : agent.mode === "github_terminal" ? "github" : agent.mode === "github" ? "github -p" : agent.mode === "headless" ? "-p" : agent.mode === "openrouter" ? agent.output ?? "text" : null;
+  const tag = agent.kind === "shell" ? (agent.run === "job" ? "job" : ">_") : agent.mode === "github_terminal" ? "copilot" : agent.mode === "github" ? "copilot -p" : agent.mode === "headless" ? "-p" : agent.mode === "openrouter" ? agent.output ?? "text" : null;
   return (
     <div
       className={`board-node ${status === "busy" ? "busy" : ""} ${agent.health ? "health-warn" : ""}`}
@@ -115,6 +116,7 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
       <div className="board-node-bar" style={{ background: agent.color }} />
       <div style={{ padding: "10px 12px 10px 14px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <NodeIcon node={agent} />
           <span style={{ fontWeight: 600, fontSize: 14, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {agent.name}
           </span>
