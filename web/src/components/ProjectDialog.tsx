@@ -220,12 +220,7 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
                 </Flex>
               </Form.Item>
             )}
-            <Form.Item label="Items no To inbox node filed" style={{ marginBottom: 0 }}
-              extra="Documents written into the inbox folder directly get these actions.">
-              <Typography.Text>
-                {inbox.actions.length ? inbox.actions.map((a) => `${a.name} → ${a.folder}`).join(" · ") : "none: such items can only be opened and edited"}
-              </Typography.Text>
-            </Form.Item>
+
           </>
         )}
         {!project && !kick && (

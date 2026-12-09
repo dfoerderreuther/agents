@@ -147,7 +147,6 @@ export default function InboxView({ project, onChanged, onConfigure, onOpenNode 
           {current && actions.length === 0 && (() => {
             const nodeId = typeOf(current.type)?.node_id;
             if (nodeId && onOpenNode) return <Button size="small" onClick={() => onOpenNode(nodeId)}>Add actions to its To inbox node…</Button>;
-            if (!current.type && onConfigure) return <Button size="small" onClick={onConfigure}>Inbox settings…</Button>;
             return null;
           })()}
           {actions.map((a, n) => (

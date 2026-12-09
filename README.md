@@ -267,9 +267,9 @@ Details:
 
 ## Inbox
 
-Each project has an **inbox folder** (default `inbox/open`, relative to the project folder) and
-default **inbox actions** for items that no [To inbox node](#to-inbox-nodes) filed. An action has a name and a folder; the
-default ones are *Approve* → `inbox/approved` and *Reject* → `inbox/rejected`.
+Each project has an **inbox folder** (default `inbox/open`, relative to the project folder), set under
+*Project → Settings → Inbox*. Item types and their actions come from [To inbox nodes](#to-inbox-nodes);
+other items get *Approve* → `inbox/approved` and *Reject* → `inbox/rejected`.
 
 - Anything that writes a file into the inbox folder, such as an agent told to "put your report into
   `inbox/open/`" or a shell job, creates an item. Subfolders are not listed.
@@ -435,7 +435,7 @@ the source node. Its history has a line per filed document. Which item came from
 in `.agentsproject/.runtime/inbox-items.json` (not in git).
 
 Files written straight into the inbox folder still work: their type is `type:` in their markdown front
-matter if a To inbox node has that type, else they get the project's default actions. Item types set
+matter if a To inbox node has that type, else they get Approve and Reject. Item types set
 in the project settings earlier (with a file name pattern) still apply but are no longer edited
 there; remove them once a To inbox node covers them.
 
