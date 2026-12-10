@@ -21,6 +21,8 @@ from .headless import PERMISSION_MODES, build_argv, headless
 
 RUNNER_MODES = ("headless", "openrouter", "github")
 from .scheduler import last_runs, next_run, run_prompt, scheduler, sync_schedules, validate_cron
+from .scheduler import cancel_project as cancel_project_runs
+from . import scheduler as node_scheduler
 from .sessions import manager
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -28,6 +30,32 @@ log = logging.getLogger("agents")
 
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _background: set[asyncio.Task] = set()
+_project_locks: dict[str, asyncio.Lock] = {}
+
+
+def _start_automatic(project_id: str | None = None) -> None:
+    for node in store.list_agents():
+        if project_id is not None and node["project_id"] != project_id:
+            continue
+        if (node["autostart"] and node["mode"] not in RUNNER_MODES and not providers.disabled_reason(node)
+                and not store.project_paused(node) and Path(node["home_dir"]).is_dir()):
+            history.expect(node["id"], "autostart")
+            try:
+                manager.start(node)
+            except (OSError, store.StoreError):
+                log.exception("cannot automatically start %s", node["name"])
+
+
+async def _pause_project(project_id: str) -> None:
+    await headless.cancel_project(project_id)
+    await cancel_project_runs(project_id)
+    nodes = store.list_agents()
+    # Close agents before stopping the services they may be using.
+    for shell in (False, True):
+        ids = [n["id"] for n in nodes if n["project_id"] == project_id and (n["mode"] == "shell") == shell]
+        if shell:
+            ids += [sid for sid in manager.sessions if sid.startswith(_project_shell_prefix(project_id))]
+        await asyncio.gather(*(manager.stop(nid) for nid in ids))
 
 
 async def _poll_store() -> None:
@@ -48,17 +76,18 @@ async def lifespan(_: FastAPI):
     telemetry.write_settings()
     assistant.write_mcp_config()
     scheduler.start()
+    node_scheduler._stopping = False
     sync_schedules()
-    for node in store.list_agents():
-        if node["autostart"] and node["mode"] not in RUNNER_MODES and not providers.disabled_reason(node) and not store.project_paused(node) and Path(node["home_dir"]).is_dir():
-            history.expect(node["id"], "autostart")
-            manager.start(node)
+    _start_automatic()
     tasks = [asyncio.create_task(c) for c in (triggers.watch_monitor(), notify.monitor(), inbox.monitor(), health.monitor(), _poll_store())]
     yield
     for t in tasks:
         t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    node_scheduler._stopping = True
     scheduler.shutdown(wait=False)
     await headless.cancel_all()
+    await node_scheduler.stop_runs()
     await manager.stop_all()
 
 
@@ -146,6 +175,7 @@ class AgentCreate(NodeBase):
     home_dir: str | None = None  # the project folder (default) or a folder inside it
     create_home: bool = False
     command: str = "claude"
+    shutdown_command: str = Field(default="", max_length=10000)
     autostart: bool = False
     mode: Literal["terminal", "headless", "shell", "openrouter", "github", "github_terminal"] = "terminal"
     output: Literal["text", "image", "video"] = "text"  # openrouter nodes
@@ -174,6 +204,7 @@ class AgentUpdate(NodeBase):
     home_dir: str | None = None
     create_home: bool = False
     command: str | None = None
+    shutdown_command: str | None = Field(default=None, max_length=10000)
     autostart: bool | None = None
     collapsed: bool | None = None
     board_x: float | None = None
@@ -284,6 +315,7 @@ class ProjectUpdate(BaseModel):
     paused: bool | None = None
     inbox: InboxConfig | None = None
     max_runtime: int | None = Field(default=None, ge=1, le=1440)  # minutes: health check warns after this
+    shutdown_timeout: int | None = Field(default=None, ge=1, le=1440)
 
     @field_validator("color")
     @classmethod
@@ -444,7 +476,7 @@ async def create_agent(body: AgentCreate, _: dict = Depends(require_user)):
     data["home_dir"] = resolve_home(data["home_dir"], data["project_id"], data.pop("create_home"))
     check_headless(data)
     node = store.create_node(data["project_id"], "shell" if data["mode"] == "shell" else "agent", data)
-    if node["autostart"] and node["mode"] not in RUNNER_MODES and not (node["mode"] == "shell" and node["run"] == "job"):
+    if node["autostart"] and node["mode"] not in RUNNER_MODES and not store.project_paused(node):
         manager.start(node)
     return serialize(node)
 
@@ -1061,9 +1093,15 @@ async def update_project(project_id: str, body: ProjectUpdate, _: dict = Depends
                 raise HTTPException(400, f"The pattern of '{tname}' is a file name pattern, e.g. CR-*.md")
             types.append({"name": tname, "pattern": pattern, "actions": clean_actions(t["actions"], f" in type {tname}")})
         data["inbox"] = {"folder": folder, "actions": clean_actions(ib["actions"], ""), "types": types}
-    project = store.update_project(project_id, data)
-    if "paused" in data:
-        log.info("project %s %s", project["name"], "paused" if project["paused"] else "activated")
+    async with _project_locks.setdefault(project_id, asyncio.Lock()):
+        was_paused = store.get_project(project_id)["paused"]
+        project = store.update_project(project_id, data)
+        if project["paused"] and not was_paused:
+            await _pause_project(project_id)
+        elif was_paused and not project["paused"]:
+            _start_automatic(project_id)
+        if "paused" in data:
+            log.info("project %s %s", project["name"], "paused" if project["paused"] else "resumed")
     return _project_out(project)
 
 

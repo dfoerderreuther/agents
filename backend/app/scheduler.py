@@ -20,6 +20,8 @@ log = logging.getLogger("agents.scheduler")
 scheduler = AsyncIOScheduler()
 last_runs: dict[str, dict] = {}
 _locks: dict[str, asyncio.Lock] = {}
+_active: dict[asyncio.Task, str] = {}
+_stopping = False
 _job_cron: dict[str, str] = {}  # trigger id -> cron expression of its scheduled job
 JOB_WAIT = 3600  # a job that is still running delays the next run up to this long
 
@@ -81,6 +83,34 @@ def _record(node_id: str, source: str, result: str, ran: bool = False) -> dict:
 
 
 async def run_prompt(node_id: str, text: str | None = None, source: str = "manual", env: dict[str, str] | None = None) -> dict:
+    if _stopping:
+        return _record(node_id, source, "skipped: server shutting down")
+    task = asyncio.current_task()
+    _active[task] = node_id
+    try:
+        return await _run_prompt(node_id, text, source, env)
+    finally:
+        _active.pop(task, None)
+
+
+async def cancel_project(project_id: str) -> None:
+    tasks = [task for task, node_id in list(_active.items())
+             if (store.get_agent(node_id) or {}).get("project_id") == project_id and task is not asyncio.current_task()]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def stop_runs() -> None:
+    global _stopping
+    _stopping = True
+    tasks = list(_active)
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _run_prompt(node_id: str, text: str | None, source: str, env: dict[str, str] | None) -> dict:
     # Runs of the same node are queued and delivered one after another.
     lock = _locks.setdefault(node_id, asyncio.Lock())
     async with lock:

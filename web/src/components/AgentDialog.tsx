@@ -50,6 +50,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
     home_dir: agent?.home_dir ?? "",
     command: agent?.command ?? (isShell || isOpenRouter ? "" : isGitHub ? "copilot" : "claude"),
     autostart: agent?.autostart ?? false,
+    ...(isShell ? { shutdown_command: agent?.shutdown_command ?? "" } : {}),
     prompt: agent?.prompt ?? "",
     run: agent?.run ?? (isShell ? "service" : null),
     project_id: agent ? agent.project_id : defaultProjectId,
@@ -281,6 +282,18 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             placeholder={shell ? (form.run === "job" ? "npm test" : "npm run dev") : isGitHub ? "copilot" : "claude"}
             value={form.command} onChange={(e) => set("command", e.target.value)} />
         </Form.Item>}
+        {shell && <Form.Item
+          label="Shutdown command (optional)"
+          extra={`Runs in the working folder on Pause, Stop, Restart and server shutdown. It has ${project?.shutdown_timeout ?? 10} seconds before remaining managed processes are terminated. Change the timeout in project settings.`}
+        >
+          <Input.TextArea
+            autoSize={{ minRows: 3, maxRows: 10 }}
+            style={{ fontFamily: MONO, fontSize: 13 }}
+            placeholder="./stop.sh"
+            value={form.shutdown_command ?? ""}
+            onChange={(e) => set("shutdown_command", e.target.value)}
+          />
+        </Form.Item>}
 
 </>);
   const modelPart = shell ? null : (<>
@@ -419,18 +432,17 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
             </Flex>
           </>
         ) : null}
-        {headless || (shell && form.run === "job") || isOpenRouter ? null : (
+        {headless || isOpenRouter ? null : (
           <Flex align="center" gap={12} style={{ marginBottom: 20 }}>
             <Switch size="small" checked={form.autostart} onChange={(v) => set("autostart", v)} />
-            <span>Start automatically when the server starts</span>
+            <span>
+              Start automatically
+              <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+                When the server starts or this project resumes.
+              </Typography.Text>
+            </span>
           </Flex>
         )}
-
-</>);
-  const footPart = (<>
-        <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 0 }}>
-          Schedules and triggers are nodes of their own: <b>New node → Trigger</b>, or on the board drag from this node's right handle to another node.
-        </Typography.Paragraph>
 
 </>);
   const tabPart = (
@@ -454,7 +466,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           items={[
             { key: "general", label: "General", children: <div className="agent-tab agent-general">{generalPart}{modelPart}</div> },
             { key: "instructions", label: "Instructions", children: <div className="agent-tab agent-instructions">{instructionsPart}</div> },
-            { key: "behaviour", label: "Behaviour", children: <div className="agent-tab node-form-columns"><div>{tabPart}{commandPart}{notifyPart}</div><div>{runPart}{footPart}</div></div> },
+            { key: "behaviour", label: "Behaviour", children: <div className="agent-tab node-form-columns"><div>{tabPart}{commandPart}{notifyPart}</div><div>{runPart}</div></div> },
           ]}
         />
         {errorPart}
@@ -463,7 +475,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
       <Form layout="vertical" requiredMark={false} style={{ marginTop: 18 }}>
         <div className="node-form-columns">
           <div>{generalPart}</div>
-          <div>{commandPart}{modelPart}{notifyPart}{instructionsPart}{runPart}{footPart}</div>
+          <div>{commandPart}{modelPart}{notifyPart}{instructionsPart}{runPart}</div>
         </div>
         {errorPart}
       </Form>

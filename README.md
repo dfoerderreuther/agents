@@ -151,10 +151,11 @@ dependency/build folders and symlinks; Files can open a validated repository bey
 - **Projects.** The sidebar lists projects with node counts, an inbox badge and a pulse when one
   is working. `All projects` shows one card per project (nodes, running and working, inbox items, health warnings, next scheduled run); a click opens the project, the inbox chip its inbox. A project's folder can't change
   after creation (its configuration lives there).
-- **Pause / Activate.** The project header has a *Pause* button. While a project is paused,
-  nothing in it starts on its own: schedules are removed (restored on *Activate*), triggers into or
-  out of its agents are skipped (shown as "skipped: project paused"), and autostart is off. Running
-  sessions keep running, and you can still prompt agents by hand.
+- **Pause / Resume.** *Pause* closes running agents, cancels queued prompts and stops shells,
+  including the project shell. Schedules are removed and triggers into or out of the project are
+  skipped. *Resume* restores schedules and triggers and starts terminal agents and shell nodes
+  with **Start automatically** enabled. This setting also applies on server startup. You can
+  still start nodes manually while paused. Conversation state is preserved.
 - **Agent folders.** Inside a project, an agent works in the project folder by default. Choose
   *Subfolder* to give it `<project folder>/<subfolder>` instead: a new one (created if missing) or
   an existing one, which agents can share. The backend rejects anything outside the project folder.
@@ -164,11 +165,17 @@ dependency/build folders and symlinks; Files can open a validated repository bey
 - **Shell nodes** run in a login shell in their working folder, with no Claude wrapping, model or hooks.
   - A **service** runs an optional startup command (`./start.sh`, `npm run dev`); its output is
     what you see, and when it ends you get the shell prompt. With *autostart*, a dev server comes
-    up with the backend. A service never finishes, so it doesn't fire *after* triggers.
+    up with the backend or when the project resumes. A service never finishes, so it doesn't fire *after* triggers.
   - A **job** runs its command once and finishes (status *done*, or *exited* with the exit code).
     Start it with ▶, from a schedule or from a trigger; *after* triggers fire when it ends, with
     `{exit_code}`. Trigger values arrive as environment variables: `AGENTS_PROMPT`, `AGENTS_FILE`,
     `AGENTS_FILES`, `AGENTS_SOURCE`, `AGENTS_EXIT_CODE`, …
+  - Both types support **Start automatically** and an optional **Shutdown command**. The shutdown
+    command runs in the node's working folder on project Pause, manual Stop/Restart and server
+    shutdown. Project settings allow 10 seconds by default, configurable from 1 to 1440 seconds.
+    Once the command finishes or times out, remaining managed processes are terminated, with
+    forced cleanup when needed. Detached processes that have already left the managed process
+    tree require an explicit shutdown command.
 - **Prompt.** An agent's `prompt.md` is what the ✈ button sends, and what triggers send when they
   have no prompt of their own.
 - **Files.** The project's *Files* tab is a file browser for the project folder:

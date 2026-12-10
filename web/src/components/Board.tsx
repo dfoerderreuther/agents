@@ -41,6 +41,7 @@ import {
 } from "@ant-design/icons";
 import { api, type Agent, type BoardGroup, type Project, type Trigger } from "../lib/api";
 import { SWATCHES, clockTime, relTime, relativeTo, shortPath } from "../lib/format";
+import { readBoardViewport, saveBoardViewport } from "../lib/boardViewport";
 import { C } from "../theme";
 import StatusBadge from "./StatusBadge";
 import { TO_INBOX_COLOR } from "./ToInboxDialog";
@@ -468,6 +469,8 @@ interface Props {
 
 function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, showProject, onOpen, onOpenTrigger, onConnect, onConnectToEmpty, onChanged, groupRequest, onGroupRequestDone }: Props) {
   const rf = useReactFlow<BoardNode, LinkEdge>();
+  const viewportScope = scope.kind === "project" ? `project:${scope.id}` : "all";
+  const [initialViewport] = useState(() => readBoardViewport(viewportScope));
   const { message } = App.useApp();
   const wrapRef = useRef<HTMLDivElement>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState<BoardNode>([]);
@@ -978,7 +981,9 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
         isValidConnection={isValidConnection}
         forceColorMode="dark"
         zIndexMode="manual" // collapsed groups 10 < open groups 20 < links 25 < nodes 30, grouped or not
-        fitView
+        defaultViewport={initialViewport}
+        onMoveEnd={(_, viewport) => saveBoardViewport(viewportScope, viewport)}
+        fitView={!initialViewport}
         fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
         minZoom={0.25}
         maxZoom={1.6}
@@ -1044,7 +1049,7 @@ function BoardInner({ agents, triggers, groups, scope, projectById, fsRoot, show
 
 export default function Board(props: Props) {
   return (
-    <ReactFlowProvider>
+    <ReactFlowProvider key={props.scope.kind === "project" ? props.scope.id : "all"}>
       <BoardInner {...props} />
     </ReactFlowProvider>
   );

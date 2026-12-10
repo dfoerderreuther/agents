@@ -6,6 +6,7 @@ bounded scrollback buffer is replayed to every newly attached viewer.
 """
 
 import asyncio
+import logging
 import os
 import re
 import shlex
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field
 import pyte
 from ptyprocess import PtyProcess
 
-from . import providers, store, telemetry
+from . import processes, providers, store, telemetry
 from .config import SCROLLBACK_BYTES
 
 BUSY_WINDOW = 2.5  # seconds of recent output that count as "busy"
@@ -26,6 +27,7 @@ ECHO_WINDOW = 1.0  # output this soon after input/resize is treated as echo/redr
 _STRIP_ENV = {"CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_EXECPATH"}
 _STRIP_PREFIXES = ("CLAUDE_CODE_SESSION", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_MESSAGING", "CLAUDE_CODE_BRIDGE", "npm_")
 _ANSI = re.compile(rb"\x1b\[[0-9;?<>=]*[a-zA-Z~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]")
+log = logging.getLogger("agents.sessions")
 
 
 @dataclass
@@ -53,6 +55,10 @@ class Session:
     # stream doesn't contain dialogs as readable text).
     screen: pyte.Screen | None = None
     stream: pyte.ByteStream | None = None
+    project_id: str | None = None
+    home_dir: str | None = None
+    shutdown_command: str = ""
+    _stop_task: asyncio.Task | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         rows, cols = self.proc.getwinsize()
@@ -119,7 +125,7 @@ class Session:
         self._broadcast(None)  # sentinel: tell viewers the session ended
         from . import history
         history.end(self.agent_id, "stopped" if self.stopping else f"exit {self.exit_code}")
-        if self.job:
+        if self.job and not self.stopping:
             from . import triggers  # circular: triggers -> scheduler -> sessions
             await triggers.on_turn_end(self.agent_id, self.exit_code)
 
@@ -235,20 +241,50 @@ class Session:
         return False
 
     async def terminate(self) -> None:
-        if not self.alive:
-            return
+        if self._stop_task is None:
+            self._stop_task = asyncio.create_task(self._terminate())
+        await asyncio.shield(self._stop_task)
+
+    async def _terminate(self) -> None:
         self.stopping = True
-        pgid = self.proc.pid  # ptyprocess runs the child in its own session/pgroup
-        for sig, wait in ((signal.SIGHUP, 1.5), (signal.SIGTERM, 1.5), (signal.SIGKILL, 1.0)):
+        owned = await processes.owned_processes(self.proc.pid) if self.alive else {}
+        node = store.get_agent(self.agent_id)
+        command = (node.get("shutdown_command", "") if node else self.shutdown_command).strip()
+        if self.alive and self.provider == "shell" and command:
+            project = store.get_project(self.project_id) or {}
+            timeout = project.get("shutdown_timeout", 10)
+            shell = os.environ.get("SHELL") or "/bin/zsh"
+            proc = None
             try:
-                os.killpg(pgid, sig)
-            except ProcessLookupError:
-                break
-            t = time.time() + wait
-            while self.alive and time.time() < t:
-                await asyncio.sleep(0.1)
-            if not self.alive:
-                break
+                proc = await asyncio.create_subprocess_exec(
+                    shell, "-l", "-c", command, cwd=self.home_dir, env=clean_env(),
+                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
+                )
+                shutdown_owned = await processes.owned_processes(proc.pid)
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout)
+                    if proc.returncode:
+                        log.warning("shutdown command for %s exited %s", self.agent_id, proc.returncode)
+                except asyncio.TimeoutError:
+                    log.warning("shutdown command for %s exceeded %ss", self.agent_id, timeout)
+                finally:
+                    shutdown_owned.update(await processes.owned_processes(proc.pid))
+                    await processes.terminate(shutdown_owned)
+                    if proc.returncode is None:
+                        try:
+                            proc.kill()
+                        except ProcessLookupError:
+                            pass
+                    await proc.wait()
+            except OSError:
+                log.exception("shutdown command for %s failed", self.agent_id)
+        owned.update(await processes.owned_processes(self.proc.pid) if self.alive else {})
+        await processes.terminate(owned)
+        # _reap owns the PTY and exit notification.
+        deadline = asyncio.get_running_loop().time() + 2
+        while self.alive and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.05)
 
 
 def trigger_source_dirs(agent: dict) -> list[str]:
@@ -363,7 +399,8 @@ class SessionManager:
             dimensions=(rows, cols),
         )
         session = Session(agent_id=agent["id"], proc=proc, hooks=command != raw_command, job=job,
-                          provider=providers.for_node(agent) or "shell")
+                          provider=providers.for_node(agent) or "shell", project_id=agent.get("project_id"),
+                          home_dir=agent["home_dir"], shutdown_command=agent.get("shutdown_command") or "")
         asyncio.get_running_loop().add_reader(proc.fd, session._on_readable)
         self.sessions[agent["id"]] = session
         if job:
@@ -384,7 +421,7 @@ class SessionManager:
         self.sessions.pop(agent_id, None)
 
     async def stop_all(self) -> None:
-        await asyncio.gather(*(s.terminate() for s in self.sessions.values()))
+        await asyncio.gather(*(s.terminate() for s in list(self.sessions.values())))
 
     def runtime(self, agent_id: str) -> dict:
         s = self.sessions.get(agent_id)

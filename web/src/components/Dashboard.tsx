@@ -530,13 +530,13 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                   </div>
                   {!collab && <Flex gap={8} wrap>
                     {current && (current.paused ? (
-                      <Tooltip title="Schedules, triggers and autostart work again">
-                        <Button icon={<PlayCircleOutlined style={{ color: C.idle }} />} onClick={() => setPaused(current, false)}>Activate</Button>
+                      <Tooltip title="Restore schedules and triggers; start nodes with Start automatically enabled">
+                        <Button icon={<PlayCircleOutlined style={{ color: C.idle }} />} onClick={() => setPaused(current, false)}>Resume</Button>
                       </Tooltip>
                     ) : (
                       <Popconfirm
                         title="Pause this project?"
-                        description={<div style={{ maxWidth: 280 }}>Schedules, triggers and autostart stop for its nodes. Running sessions keep running and you can still prompt them by hand.</div>}
+                        description={<div style={{ maxWidth: 320 }}>Stops running agents and shells, including the project shell. Shell shutdown commands run first; remaining managed processes are then terminated. Schedules and triggers stay off until you resume. You can still start nodes manually.</div>}
                         okText="Pause"
                         onConfirm={() => setPaused(current, true)}
                       >

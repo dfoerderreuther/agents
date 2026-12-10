@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import history, providers, store
+from . import history, processes, providers, store
 from .config import ROOT
 from .sessions import clean_env, trigger_source_dirs
 
@@ -79,6 +79,7 @@ class Runner:
 
     def __init__(self, agent_id: str) -> None:
         self.agent_id = agent_id
+        self.project_id: str | None = None
         self.entries: list[dict] = []
         self.seq = 0
         self.proc: asyncio.subprocess.Process | None = None
@@ -173,6 +174,7 @@ class Runner:
         """shown: what the transcript shows instead of a long prompt (e.g. a kick-start task)."""
         from . import triggers  # circular: triggers -> scheduler -> headless
 
+        self.project_id = agent.get("project_id")
         # The configuration assistant (assistant.py) uses this runner too: it is no node,
         # so no history, triggers or notifications, and its session id lives in its own state.
         quiet = bool(agent.get("assistant"))
@@ -203,13 +205,20 @@ class Runner:
             triggers.on_turn_start(agent["id"])
         session_id = None
         stderr_tail: list[str] = []
+        err_task = None
         try:
             # Login shell, like terminal agents, so PATH and rc files apply.
-            self.proc = await asyncio.create_subprocess_exec(
+            spawn = asyncio.create_task(asyncio.create_subprocess_exec(
                 shell, "-l", "-c", 'exec "$@"', "agent", *argv,
                 cwd=agent["home_dir"], env=env, limit=16 * 1024 * 1024,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            )
+                start_new_session=True,
+            ))
+            try:
+                self.proc = await asyncio.shield(spawn)
+            except asyncio.CancelledError:
+                self.proc = await spawn
+                raise
             self.proc.stdin.write(stdin.encode())
             await self.proc.stdin.drain()
             self.proc.stdin.close()
@@ -234,6 +243,12 @@ class Runner:
                     session_id = self._event(ev) or session_id
             self.exit_code = await self.proc.wait()
             await err_task
+        except asyncio.CancelledError:
+            await self.cancel()
+            self.add("error", text="Cancelled")
+            if not quiet:
+                history.end(agent["id"], "cancelled")
+            raise
         except Exception as e:  # spawn failure etc.
             log.exception("headless run for %s failed", agent["name"])
             self.add("error", text=f"{type(e).__name__}: {e}")
@@ -241,6 +256,9 @@ class Runner:
                 history.end(agent["id"], f"failed: {e}")
             return f"failed: {e}"
         finally:
+            if err_task and not err_task.done():
+                err_task.cancel()
+                await asyncio.gather(err_task, return_exceptions=True)
             self.proc = None
 
         if self.cancelled:
@@ -267,17 +285,25 @@ class Runner:
         if keep and session_id and session_id != agent.get(self.session_key):
             store.set_session(agent["id"], session_id, self.session_key)
         history.end(agent["id"], "finished" if result == "sent" else result)
-        await triggers.on_turn_end(agent["id"])
+        if not self.cancelled:
+            await triggers.on_turn_end(agent["id"])
         return result
 
     async def cancel(self) -> None:
         if self.busy:
             self.cancelled = True
-            self.proc.terminate()
+            proc = self.proc
+            owned = await processes.owned_processes(proc.pid) if isinstance(proc.pid, int) else {}
             try:
-                await asyncio.wait_for(self.proc.wait(), 5)
+                proc.terminate()
+            except ProcessLookupError:
+                pass
+            await processes.terminate(owned)
+            try:
+                await asyncio.wait_for(proc.wait(), 5)
             except asyncio.TimeoutError:
-                self.proc.kill()
+                proc.kill()
+                await proc.wait()
 
 
 class HeadlessManager:
@@ -302,7 +328,12 @@ class HeadlessManager:
         if r is None:
             r = runner_type(agent_id)
             self.runners[agent_id] = r
+        if node:
+            r.project_id = node["project_id"]
         return r
+
+    async def cancel_project(self, project_id: str) -> None:
+        await asyncio.gather(*(r.cancel() for r in list(self.runners.values()) if r.project_id == project_id))
 
     def runtime(self, agent_id: str) -> dict:
         return self.get(agent_id).runtime()

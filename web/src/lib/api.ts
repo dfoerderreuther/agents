@@ -56,6 +56,7 @@ export interface Agent {
   workdir: string;
   home_dir: string;
   command: string;
+  shutdown_command?: string;
   autostart: boolean;
   collapsed: boolean;
   /** prompt.md: the default prompt (Run button, triggers without their own prompt). */
@@ -327,7 +328,7 @@ export interface Usage {
 
 export type AgentInput = Pick<
   Agent,
-  "name" | "color" | "home_dir" | "command" | "autostart" | "prompt" | "run" | "project_id"
+  "name" | "color" | "home_dir" | "command" | "shutdown_command" | "autostart" | "prompt" | "run" | "project_id"
   | "mode" | "permission_mode" | "allowed_tools" | "keep_conversation" | "model" | "notify_input"
   | "output" | "system" | "greet" | "show_tab" | "output_folder" | "api_key" | "aspect_ratio" | "resolution" | "duration"
 > & { create_home?: boolean; board_x?: number; board_y?: number };
@@ -339,10 +340,12 @@ export interface Project {
   folder: string;
   description: string | null;
   position: number;
-  /** Paused: schedules, triggers and autostart of its nodes are off. */
+  /** Pausing stops sessions and disables automatic work until resumed. */
   paused: boolean;
   /** Minutes; the health check warns (never stops) when a run takes longer. Default 10. */
   max_runtime?: number;
+  /** Seconds allowed for shell shutdown commands. Default 10. */
+  shutdown_timeout?: number;
   inbox: InboxConfig;
   inbox_count: number;
   /** Configuration problem (e.g. invalid YAML in .agentsproject, missing folder). */
@@ -350,7 +353,7 @@ export interface Project {
 }
 
 export type ProjectInput = Pick<Project, "name" | "color" | "folder" | "description"> & { create_folder?: boolean };
-export type ProjectUpdate = Partial<Pick<Project, "name" | "color" | "description" | "paused" | "inbox" | "max_runtime">>;
+export type ProjectUpdate = Partial<Pick<Project, "name" | "color" | "description" | "paused" | "inbox" | "max_runtime" | "shutdown_timeout">>;
 
 export interface FsListing {
   path: string;

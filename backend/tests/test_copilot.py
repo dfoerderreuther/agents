@@ -316,7 +316,10 @@ class CopilotTests(unittest.IsolatedAsyncioTestCase):
             proc.terminate.side_effect = proc.stdout.feed_eof
             with patch.object(asyncio, "create_subprocess_exec", AsyncMock(return_value=proc)):
                 task = asyncio.create_task(runner.run(node, "Task", "typed"))
-                await asyncio.sleep(0)
+                for _ in range(10):
+                    if runner.busy:
+                        break
+                    await asyncio.sleep(0)
                 self.assertTrue(runner.busy)
                 await runner.cancel()
                 self.assertEqual(await task, "cancelled")

@@ -141,6 +141,7 @@ def _load(project_id: str, folder: str, position: int) -> dict:
         description=cfg.get("description") or None,
         paused=_bool(cfg.get("paused")),
         max_runtime=_int(cfg.get("max_runtime"), 10),
+        shutdown_timeout=_int(cfg.get("shutdown_timeout"), 10),
         inbox={"folder": str(inbox.get("folder") or DEFAULT_INBOX["folder"]).strip("/"),
                "actions": [{"name": str(a["name"]), "folder": str(a["folder"]).strip("/")} for a in actions],
                "types": _inbox_types(inbox.get("types"))},
@@ -247,7 +248,8 @@ def _load_node(project: dict, d: Path) -> dict:
     }
     if kind == "shell":
         run = cfg.get("run") or "service"
-        return node | {"mode": "shell", "run": run if run in ("service", "job") else "service"}
+        return node | {"mode": "shell", "run": run if run in ("service", "job") else "service",
+                       "shutdown_command": str(cfg.get("shutdown_command") or "")}
     mode = cfg.get("mode") or "terminal"
     if mode == "openrouter":
         output = cfg.get("output") or "text"
@@ -392,6 +394,8 @@ def _save_project(p: dict) -> None:
     data["paused"] = bool(p.get("paused"))
     if p.get("max_runtime") and p["max_runtime"] != 10:
         data["max_runtime"] = p["max_runtime"]  # minutes; the health check warns after this
+    if p.get("shutdown_timeout") and p["shutdown_timeout"] != 10:
+        data["shutdown_timeout"] = p["shutdown_timeout"]
     data["inbox"] = p.get("inbox") or DEFAULT_INBOX
     _write_yaml(_apdir(p["folder"]) / "project.yaml", data, "Agents project: https://github.com/dfoerderreuther/agents")
 
@@ -429,7 +433,7 @@ def create_project(folder: str, data: dict) -> dict:
 
 def update_project(project_id: str, data: dict) -> dict:
     p = _projects[project_id]
-    for k in ("name", "color", "description", "paused", "inbox", "max_runtime"):
+    for k in ("name", "color", "description", "paused", "inbox", "max_runtime", "shutdown_timeout"):
         if k in data:
             p[k] = data[k]
     _save_project(p)
@@ -492,7 +496,7 @@ def _unique_slug(p: dict, name: str, exclude_id: str | None = None) -> str:
     return slug
 
 
-_RUNNABLE_KEYS = ("name", "color", "workdir", "command", "autostart")
+_RUNNABLE_KEYS = ("name", "color", "workdir", "command", "autostart", "shutdown_command")
 _AGENT_KEYS = ("mode", "model", "permission_mode", "allowed_tools", "keep_conversation", "notify_input", "greet", "show_tab")
 _OPENROUTER_KEYS = ("output", "output_folder", "api_key", "aspect_ratio", "resolution", "duration")
 _TRIGGER_KEYS = ("name", "color", "when", "pattern", "cron", "enabled")
@@ -520,11 +524,12 @@ def _config_of(p: dict, n: dict) -> dict:
     if n["kind"] == "shell":
         cfg["run"] = n.get("run") or "service"
     elif n.get("mode") == "openrouter":
-        for k in ("command", "autostart"):
+        for k in ("command", "autostart", "shutdown_command"):
             cfg.pop(k, None)
         for k in ("mode", "model", "notify_input", *_OPENROUTER_KEYS):
             cfg[k] = n.get(k)
     else:
+        cfg.pop("shutdown_command", None)
         for k in _AGENT_KEYS:
             cfg[k] = n.get(k)
         if cfg.get("mode") not in ("headless", "github", "github_terminal"):

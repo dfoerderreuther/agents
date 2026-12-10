@@ -28,6 +28,7 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
   const set = <K extends keyof ProjectInput>(k: K, v: ProjectInput[K]) => setForm((f) => ({ ...f, [k]: v }));
   const folderLocked = !!project;
   const [maxRuntime, setMaxRuntime] = useState<number>(project?.max_runtime ?? 10);
+  const [shutdownTimeout, setShutdownTimeout] = useState<number>(project?.shutdown_timeout ?? 10);
   const [inbox, setInbox] = useState<InboxConfig>(project?.inbox ?? { folder: "inbox/open", actions: [] });
   // New projects: start empty, or with a kick start (e.g. clone a GitHub repository and let the assistant set it up)
   const [kickstarts, setKickstarts] = useState<Kickstart[]>([]);
@@ -68,6 +69,7 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
         onSaved(await api.updateProject(project.id, {
           name: form.name, color: form.color, description, inbox: { folder: inbox.folder.trim(), actions: clean(inbox.actions), types },
           max_runtime: maxRuntime,
+          shutdown_timeout: shutdownTimeout,
         }));
       } else {
         if (kick) {
@@ -174,6 +176,16 @@ export default function ProjectDialog({ project, fsRoot, inline = false, onClose
         </Form.Item>
         {project && (
           <>
+            <Divider titlePlacement="start" style={{ fontSize: 13 }}>Shutdown</Divider>
+            <Form.Item
+              label="Shutdown command timeout"
+              extra="Applies to each shell on Pause, Stop, Restart and server shutdown. Remaining managed processes are terminated after the command finishes or times out."
+            >
+              <Space.Compact>
+                <InputNumber min={1} max={1440} value={shutdownTimeout} onChange={(v) => setShutdownTimeout(Number(v) || 10)} style={{ width: 100 }} />
+                <Space.Addon>seconds</Space.Addon>
+              </Space.Compact>
+            </Form.Item>
             <Divider titlePlacement="start" style={{ fontSize: 13 }}>Health check</Divider>
             <Form.Item
               label="Warn when a run takes longer than"

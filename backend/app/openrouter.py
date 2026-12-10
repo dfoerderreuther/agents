@@ -332,6 +332,7 @@ class OpenRouterRunner(Runner):
         prompt goes with it: as the system message for text, in front of it for image/video."""
         from . import notify, triggers  # circular
 
+        self.project_id = agent.get("project_id")
         self.add("prompt", text=prompt or "(no user prompt: system prompt only)", source=source, resumed=False)
         if (agent.get("system") or "").strip():
             self.add("info", text=f"system: {_cut(agent['system'].strip(), 160)}")
@@ -385,7 +386,8 @@ class OpenRouterRunner(Runner):
             _tasks.add(t)
             t.add_done_callback(_tasks.discard)
         history.end(agent["id"], "finished" if result == "sent" else result)
-        await triggers.on_turn_end(agent["id"])
+        if result != "cancelled":
+            await triggers.on_turn_end(agent["id"])
         return result
 
 
