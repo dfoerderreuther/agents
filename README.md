@@ -365,6 +365,10 @@ a regular user (no settings, no users). To use it from your own Claude Code on t
 claude mcp add agents -e PYTHONPATH=$PWD/backend -- $PWD/backend/.venv/bin/python -m app.mcp_server
 ```
 
+Shell node tools expose `shutdown_command` and `autostart` for reading and configuration.
+`stop_node` runs the configured shutdown command before terminating remaining managed processes.
+`get_project` shows `shutdown_timeout`; `update_project` changes it in seconds.
+
 ### Collapsing groups
 
 The **−** in a group's label collapses it into one card (name, number of nodes and triggers, how many are

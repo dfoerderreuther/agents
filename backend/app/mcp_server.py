@@ -34,7 +34,8 @@ server = MCPServer(
         "Configuration of the agents console. A project has nodes (Claude agents, GitHub Copilot agents, OpenRouter agents, "
         "shell jobs and services) and triggers (after a node finishes, on a schedule, when files change, "
         "when an inbox item arrives) that prompt or start target nodes. Start with list_projects and "
-        "get_project. Refer to nodes and triggers by name or id."
+        "get_project. Refer to nodes and triggers by name or id. Shell nodes support shutdown_command "
+        "and autostart; stop_node runs the shutdown command before terminating remaining processes."
     ),
 )
 
@@ -47,8 +48,8 @@ def _token() -> str:
         raise ToolError(f"No MCP token at {TOKEN_FILE}: is the agents backend running?")
 
 
-async def _call(method: str, path: str, body: dict | None = None, params: dict | None = None) -> Any:
-    async with httpx.AsyncClient(base_url=API, timeout=60.0) as c:
+async def _call(method: str, path: str, body: dict | None = None, params: dict | None = None, timeout: float = 60.0) -> Any:
+    async with httpx.AsyncClient(base_url=API, timeout=timeout) as c:
         try:
             r = await c.request(method, path, json=body, params=params, headers={"x-agents-mcp-token": _token()})
         except httpx.HTTPError as e:
@@ -119,12 +120,14 @@ def _node_out(n: dict, project_folder: str | None = None) -> dict:
     if n["mode"] == "openrouter":
         out |= {k: n.get(k) for k in ("model", "output", "system", "output_folder", "aspect_ratio", "resolution", "duration", "api_key")}
     elif n["kind"] == "shell":
-        out["command"] = n.get("command")
+        out |= {"command": n.get("command"), "shutdown_command": n.get("shutdown_command") or ""}
     else:
         out |= {"model": n.get("model"), "command": n.get("command"), "system": n.get("system") or "", "greet": n.get("greet", False),
                 "show_tab": n.get("show_tab", False)}
         if n["mode"] in ("headless", "github", "github_terminal"):
             out |= {"permission_mode": n.get("permission_mode"), "allowed_tools": n.get("allowed_tools")}
+    if n["mode"] in ("terminal", "github_terminal", "shell"):
+        out["autostart"] = n.get("autostart", False)
     return out
 
 
@@ -165,13 +168,14 @@ async def list_projects() -> list[dict]:
 @server.tool()
 async def get_project(project: str) -> dict:
     """A project with all its nodes (type, prompt, model, status, last run) and triggers
-    (when, source, targets, pattern, cron, prompt). project: name or id."""
+    (when, source, targets, pattern, cron, prompt). Includes shell startup/shutdown commands,
+    autostart and the project's shutdown_timeout. project: name or id."""
     p = await _project(project)
     nodes = [n for n in await _call("GET", "/api/agents") if n["project_id"] == p["id"]]
     ts = [t for t in await _call("GET", "/api/triggers") if t["project_id"] == p["id"]]
     names = {n["id"]: n["name"] for n in nodes}
     return {
-        "project": {k: p.get(k) for k in ("id", "name", "folder", "description", "paused", "inbox", "error")},
+        "project": {k: p.get(k) for k in ("id", "name", "folder", "description", "paused", "inbox", "shutdown_timeout", "error")},
         "nodes": [_node_out(n) for n in nodes],
         "triggers": [_trigger_out(t, names) for t in ts],
     }
@@ -241,6 +245,14 @@ def _clean(d: dict) -> dict:
 
 
 @server.tool()
+async def update_project(project: str, shutdown_timeout: int) -> dict:
+    """Set the project's shell shutdown command timeout in seconds (1..1440, default 10).
+    Applies on project Pause, manual Stop/Restart and server shutdown."""
+    p = await _project(project)
+    return await _call("PATCH", f"/api/projects/{p['id']}", {"shutdown_timeout": shutdown_timeout})
+
+
+@server.tool()
 async def create_node(
     project: str,
     name: str,
@@ -249,6 +261,8 @@ async def create_node(
     system: str | None = None,
     model: str | None = None,
     command: str | None = None,
+    shutdown_command: str | None = None,
+    autostart: bool | None = None,
     output: Literal["text", "image", "video"] | None = None,
     output_folder: str | None = None,
     aspect_ratio: str | None = None,
@@ -279,6 +293,10 @@ async def create_node(
     read-only and listed tools, plan uses plan mode, bypassPermissions allows all. allowed_tools: one
     native Copilot rule per line (e.g. shell(npm test)); Claude uses space-separated rules.
     command: shell command / CLI command line.
+    shutdown_command: shells only; runs in the working folder on Pause, Stop/Restart and server
+    shutdown, before remaining managed processes are terminated. Use this for graceful server
+    shutdown. Empty disables it. The project shutdown_timeout limits it (default 10 seconds).
+    autostart: terminal agents and shell jobs/services start on server startup and project Resume.
     workdir: subfolder of the project folder (created if missing); default the project folder.
     x, y: board position; default right of the existing nodes."""
     p = await _project(project)
@@ -286,6 +304,7 @@ async def create_node(
         x, y = await _free_spot(p["id"])
     body = _clean({
         "project_id": p["id"], "name": name, "prompt": prompt, "system": system, "model": model, "command": command,
+        "shutdown_command": shutdown_command, "autostart": autostart,
         "output": output, "output_folder": output_folder, "aspect_ratio": aspect_ratio, "resolution": resolution,
         "duration": duration, "permission_mode": permission_mode, "allowed_tools": allowed_tools, "color": color,
         "greet": greet, "show_tab": show_tab, "board_x": x, "board_y": y,
@@ -309,6 +328,8 @@ async def update_node(
     system: str | None = None,
     model: str | None = None,
     command: str | None = None,
+    shutdown_command: str | None = None,
+    autostart: bool | None = None,
     output: Literal["text", "image", "video"] | None = None,
     output_folder: str | None = None,
     aspect_ratio: str | None = None,
@@ -322,10 +343,14 @@ async def update_node(
     x: float | None = None,
     y: float | None = None,
 ) -> dict:
-    """Change a node. Only the given fields change; "" clears a text field (e.g. prompt="")."""
+    """Change a node. Only the given fields change; "" clears a text field (e.g. prompt="").
+    shutdown_command: shells only; the graceful shutdown command for Pause, Stop/Restart and server
+    shutdown, run in the working folder before remaining processes are terminated. "" disables it.
+    autostart: start terminal agents or shell jobs/services on server startup and project Resume."""
     n = await _node(node, project)
     body = _clean({
         "name": name, "prompt": prompt, "system": system, "model": model, "command": command, "output": output,
+        "shutdown_command": shutdown_command, "autostart": autostart,
         "output_folder": output_folder, "aspect_ratio": aspect_ratio, "resolution": resolution, "duration": duration,
         "permission_mode": permission_mode, "allowed_tools": allowed_tools, "greet": greet, "show_tab": show_tab, "color": color,
         "board_x": x, "board_y": y,
@@ -481,12 +506,19 @@ async def auto_layout(project: str) -> str:
 
 @server.tool()
 async def stop_node(node: str, project: str | None = None) -> str:
-    """Stop a node's session (terminal agents, shells) or cancel its current run (headless, OpenRouter)."""
+    """Stop a node's session (terminal agents, shells) or cancel its current run (headless, OpenRouter).
+    For a running shell, executes its shutdown_command in its working folder, waits up to the
+    project's shutdown_timeout, then terminates remaining managed processes. Use this to stop
+    a service; configure its shutdown_command with update_node, not a separate shutdown job."""
     n = await _node(node, project)
     if n["mode"] in ("headless", "openrouter", "github"):
         await _call("POST", f"/api/agents/{n['id']}/cancel")
         return f"Cancelled the run of {n['name']}"
-    await _call("POST", f"/api/agents/{n['id']}/stop")
+    timeout = 60.0
+    if n["kind"] == "shell":
+        p = await _project(n["project_id"])
+        timeout = max(timeout, (p.get("shutdown_timeout") or 10) + 10)
+    await _call("POST", f"/api/agents/{n['id']}/stop", timeout=timeout)
     return f"Stopped {n['name']}"
 
 
