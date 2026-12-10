@@ -181,15 +181,6 @@ function ToInboxNodeView({ t, selected }: { t: Trigger; selected: boolean }) {
           </div>
         </div>
       </Flex>
-      {ti.actions.length > 0 && (
-        <div className="to-inbox-actions">
-          {ti.actions.map((a) => (
-            <Tooltip key={a.name} title={`moves the item to ${a.folder}`}>
-              <span>{a.name}</span>
-            </Tooltip>
-          ))}
-        </div>
-      )}
       {t.last_fired && (
         <div style={{ fontSize: 10.5, color: failed ? C.busy : C.faint, marginTop: 5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           <Tooltip title={t.last_fired.result}>{failed ? "⚠ " : ""}filed {relTime(t.last_fired.at)}</Tooltip>

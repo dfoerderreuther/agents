@@ -4,6 +4,7 @@ import { DeleteOutlined } from "@ant-design/icons";
 import { api, isGitHubAgent, runsPerPrompt, type Agent, type AgentInput, type PermissionMode, type Project } from "../lib/api";
 import { SWATCHES, nodeSlug, relativeTo, shortPath, slugify } from "../lib/format";
 import { MONO } from "../theme";
+import { NODE_MODAL_WIDTH } from "../lib/nodeLayout";
 import OpenRouterFields from "./OpenRouterFields";
 
 interface Props {
@@ -453,14 +454,18 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           items={[
             { key: "general", label: "General", children: <div className="agent-tab agent-general">{generalPart}{modelPart}</div> },
             { key: "instructions", label: "Instructions", children: <div className="agent-tab agent-instructions">{instructionsPart}</div> },
-            { key: "behaviour", label: "Behaviour", children: <div className="agent-tab">{tabPart}{commandPart}{notifyPart}{runPart}{footPart}</div> },
+            { key: "behaviour", label: "Behaviour", children: <div className="agent-tab node-form-columns"><div>{tabPart}{commandPart}{notifyPart}</div><div>{runPart}{footPart}</div></div> },
           ]}
         />
         {errorPart}
       </Form>
   ) : (
       <Form layout="vertical" requiredMark={false} style={{ marginTop: 18 }}>
-        {generalPart}{commandPart}{modelPart}{notifyPart}{instructionsPart}{runPart}{footPart}{errorPart}
+        <div className="node-form-columns">
+          <div>{generalPart}</div>
+          <div>{commandPart}{modelPart}{notifyPart}{instructionsPart}{runPart}{footPart}</div>
+        </div>
+        {errorPart}
       </Form>
   );
 
@@ -475,7 +480,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
   return (
     <Modal
       open
-      width={tabbed ? 920 : 640}
+      width={NODE_MODAL_WIDTH}
       onCancel={onClose}
       destroyOnHidden
       title={

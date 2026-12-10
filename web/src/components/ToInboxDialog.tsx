@@ -4,6 +4,7 @@ import { DeleteOutlined, InboxOutlined } from "@ant-design/icons";
 import { api, type Agent, type InboxAction, type Trigger } from "../lib/api";
 import { ActionsEditor } from "./ProjectDialog";
 import { MONO } from "../theme";
+import { NODE_MODAL_WIDTH } from "../lib/nodeLayout";
 
 export const TO_INBOX_COLOR = "#c8f560";
 
@@ -72,7 +73,7 @@ export default function ToInboxDialog({ trigger, projectId, nodes, initial, onCl
   return (
     <Modal
       open
-      width={600}
+      width={NODE_MODAL_WIDTH}
       onCancel={onClose}
       destroyOnHidden
       title={
@@ -109,7 +110,8 @@ export default function ToInboxDialog({ trigger, projectId, nodes, initial, onCl
         When the source node finishes, the documents it wrote go into the project inbox for a person to review. This is an
         end node: what happens next is up to the actions below.
       </Typography.Paragraph>
-      <Form layout="vertical" requiredMark={false}>
+      <Form layout="vertical" requiredMark={false} className="node-form-columns">
+        <div>
         <Form.Item label="Source node" required>
           <Select
             value={sourceId ?? undefined}
@@ -140,18 +142,21 @@ export default function ToInboxDialog({ trigger, projectId, nodes, initial, onCl
         >
           <Input maxLength={40} value={type} onChange={(e) => setType(e.target.value)} placeholder="change-request" />
         </Form.Item>
-        <Form.Item
-          label="Actions"
-          extra="Buttons on the item in the inbox; each moves the file to its folder (the first is the main one). To start follow-up work, watch that folder with a trigger."
-        >
-          <ActionsEditor actions={actions} onChange={setActions} />
-        </Form.Item>
         <Form.Item label="Name" extra={`Optional; default "To inbox: ${type.trim() || "<type>"}".`}>
           <Input maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder={`To inbox: ${type.trim() || "change-request"}`} />
         </Form.Item>
         <Form.Item label="Active" style={{ marginBottom: 0 }}>
           <Switch checked={enabled} onChange={setEnabled} />
         </Form.Item>
+        </div>
+        <div>
+          <Form.Item
+            label="Actions"
+            extra="Buttons on the item in the inbox; each moves the file to its folder (the first is the main one). To start follow-up work, watch that folder with a trigger."
+          >
+            <ActionsEditor actions={actions} onChange={setActions} />
+          </Form.Item>
+        </div>
       </Form>
       {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
     </Modal>

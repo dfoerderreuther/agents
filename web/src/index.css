@@ -574,7 +574,7 @@ body {
 .node-panel > * { flex: 1; min-height: 0; }
 .node-config { display: flex; flex-direction: column; height: 100%; }
 .node-config-body { flex: 1; overflow: auto; padding: 4px 24px 12px; }
-.node-config-body > .ant-form { max-width: 720px; }
+.node-config-body > .ant-form { width: 100%; }
 .node-config-foot { padding: 10px 24px; border-top: 1px solid #1b2029; background: #0e1015; }
 .node-tabs .ant-tabs-nav { margin: 0; padding: 0 16px; }
 .history-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -944,16 +944,10 @@ body {
 .project-card-chip.warn { color: #ffb84d; background: rgb(255 184 77 / 0.1); border-color: rgb(255 184 77 / 0.3); }
 .project-card-path { margin-left: auto; font-size: 11px; color: #5d6576; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
 
-/* "To inbox" node: its actions as small pills */
-.to-inbox-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
-.to-inbox-actions span {
-  font-size: 10.5px;
-  padding: 0 7px;
-  line-height: 17px;
-  border-radius: 999px;
-  color: #c8f560;
-  background: rgb(200 245 96 / 0.1);
-  border: 1px solid rgb(200 245 96 / 0.25);
+.node-form-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.node-form-columns > div { min-width: 0; }
+@media (max-width: 900px) {
+  .node-form-columns { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* drop-a-connection menu: an invisible anchor at the pointer */

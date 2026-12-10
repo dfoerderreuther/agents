@@ -3,6 +3,7 @@ import { App, Flex, Modal, Tabs, Tag, Typography } from "antd";
 import { ArrowLeftOutlined, ArrowRightOutlined, CodeOutlined, HistoryOutlined, SettingOutlined, ThunderboltFilled } from "@ant-design/icons";
 import type { Agent, Project, Trigger } from "../lib/api";
 import { relTime } from "../lib/format";
+import { NODE_MODAL_WIDTH } from "../lib/nodeLayout";
 import AgentCard from "./AgentCard";
 import AgentDialog from "./AgentDialog";
 import ProjectHistory from "./ProjectHistory";
@@ -77,7 +78,7 @@ export default function AgentDetailModal({ agent, agents, triggers, project, pro
       open
       onCancel={onClose}
       footer={null}
-      width="min(1240px, 94vw)"
+      width={NODE_MODAL_WIDTH}
       centered
       destroyOnHidden
       closable={false}

@@ -4,6 +4,7 @@ import { DeleteOutlined, HistoryOutlined, PlayCircleOutlined, SettingOutlined, T
 import { api, type Agent, type Trigger, type TriggerInput, type TriggerWhen } from "../lib/api";
 import { clockTime, relTime } from "../lib/format";
 import { MONO } from "../theme";
+import { NODE_MODAL_WIDTH } from "../lib/nodeLayout";
 import { WHEN_ICON, triggerSummary } from "./Board";
 import ProjectHistory from "./ProjectHistory";
 
@@ -152,6 +153,8 @@ export default function TriggerDialog({ trigger, projectId, nodes, initial, onCl
   );
   const formBody = (
       <Form layout="vertical" requiredMark={false} style={{ marginTop: trigger ? 4 : 18 }}>
+        <div className="node-form-columns">
+        <div>
         <Form.Item label="When" extra={WHEN.find((w) => w.value === form.when)!.hint} style={{ marginBottom: 16 }}>
           <Segmented<TriggerWhen> value={form.when} onChange={(v) => set("when", v)} options={WHEN.map(({ value, label }) => ({ value, label }))} />
         </Form.Item>
@@ -197,6 +200,18 @@ export default function TriggerDialog({ trigger, projectId, nodes, initial, onCl
             onChange={(v) => set("target_ids", v)} showSearch={{ optionFilterProp: "search" }} />
         </Form.Item>
 
+        <Flex gap={12} align="flex-end">
+          <Form.Item label="Name" style={{ flex: 1, marginBottom: 0 }} extra={trigger ? <>Folder <code>.agentsproject/{trigger.slug}</code></> : "Empty: named after source and target."}>
+            <Input maxLength={60} value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. test after build" />
+          </Form.Item>
+          <Form.Item style={{ marginBottom: 22 }}>
+            <Flex align="center" gap={8}>
+              <Switch size="small" checked={form.enabled} onChange={(v) => set("enabled", v)} /> Enabled
+            </Flex>
+          </Form.Item>
+        </Flex>
+        </div>
+        <div>
         {!shellTargetsOnly && (
           <Form.Item
             label="Prompt for the targets (optional)"
@@ -220,16 +235,8 @@ export default function TriggerDialog({ trigger, projectId, nodes, initial, onCl
           </Form.Item>
         )}
 
-        <Flex gap={12} align="flex-end">
-          <Form.Item label="Name" style={{ flex: 1, marginBottom: 0 }} extra={trigger ? <>Folder <code>.agentsproject/{trigger.slug}</code></> : "Empty: named after source and target."}>
-            <Input maxLength={60} value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. test after build" />
-          </Form.Item>
-          <Form.Item style={{ marginBottom: 22 }}>
-            <Flex align="center" gap={8}>
-              <Switch size="small" checked={form.enabled} onChange={(v) => set("enabled", v)} /> Enabled
-            </Flex>
-          </Form.Item>
-        </Flex>
+        </div>
+        </div>
 
         {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
       </Form>
@@ -237,7 +244,7 @@ export default function TriggerDialog({ trigger, projectId, nodes, initial, onCl
 
   if (!trigger) {
     return (
-      <Modal open width={640} onCancel={onClose} destroyOnHidden
+      <Modal open width={NODE_MODAL_WIDTH} onCancel={onClose} destroyOnHidden
         title={<Flex align="center" gap={8}><ThunderboltFilled style={{ color: "#ffb84d" }} /> New trigger</Flex>}
         footer={footer}
       >
@@ -307,7 +314,7 @@ export default function TriggerDialog({ trigger, projectId, nodes, initial, onCl
   );
 
   return (
-    <Modal open width={760} onCancel={onClose} destroyOnHidden
+    <Modal open width={NODE_MODAL_WIDTH} onCancel={onClose} destroyOnHidden
       title={<Flex align="center" gap={8}><ThunderboltFilled style={{ color: "#ffb84d" }} /> Trigger {trigger.name}</Flex>}
       footer={footer}
       styles={{ body: { padding: 0 } }}
