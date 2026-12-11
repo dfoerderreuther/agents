@@ -120,7 +120,8 @@ def _node_out(n: dict, project_folder: str | None = None) -> dict:
     if n["mode"] == "openrouter":
         out |= {k: n.get(k) for k in ("model", "output", "system", "output_folder", "aspect_ratio", "resolution", "duration", "api_key")}
     elif n["kind"] == "shell":
-        out |= {"command": n.get("command"), "shutdown_command": n.get("shutdown_command") or ""}
+        out |= {"command": n.get("command"), "shutdown_command": n.get("shutdown_command") or "",
+                "open_url": n.get("open_url") or ""}
     else:
         out |= {"model": n.get("model"), "command": n.get("command"), "system": n.get("system") or "", "greet": n.get("greet", False),
                 "show_tab": n.get("show_tab", False)}
@@ -262,6 +263,7 @@ async def create_node(
     model: str | None = None,
     command: str | None = None,
     shutdown_command: str | None = None,
+    open_url: str | None = None,
     autostart: bool | None = None,
     output: Literal["text", "image", "video"] | None = None,
     output_folder: str | None = None,
@@ -297,6 +299,8 @@ async def create_node(
     shutdown, before remaining managed processes are terminated. Use this for graceful server
     shutdown. Empty disables it. The project shutdown_timeout limits it (default 10 seconds).
     autostart: terminal agents and shell jobs/services start on server startup and project Resume.
+    open_url: shells only; optional HTTP(S) URL linked on the node and opened in a new browser tab
+    after the user clicks Start or Restart. Automatic and MCP starts do not open it. "" disables it.
     workdir: subfolder of the project folder (created if missing); default the project folder.
     x, y: board position; default right of the existing nodes."""
     p = await _project(project)
@@ -304,7 +308,7 @@ async def create_node(
         x, y = await _free_spot(p["id"])
     body = _clean({
         "project_id": p["id"], "name": name, "prompt": prompt, "system": system, "model": model, "command": command,
-        "shutdown_command": shutdown_command, "autostart": autostart,
+        "shutdown_command": shutdown_command, "autostart": autostart, "open_url": open_url,
         "output": output, "output_folder": output_folder, "aspect_ratio": aspect_ratio, "resolution": resolution,
         "duration": duration, "permission_mode": permission_mode, "allowed_tools": allowed_tools, "color": color,
         "greet": greet, "show_tab": show_tab, "board_x": x, "board_y": y,
@@ -329,6 +333,7 @@ async def update_node(
     model: str | None = None,
     command: str | None = None,
     shutdown_command: str | None = None,
+    open_url: str | None = None,
     autostart: bool | None = None,
     output: Literal["text", "image", "video"] | None = None,
     output_folder: str | None = None,
@@ -346,11 +351,13 @@ async def update_node(
     """Change a node. Only the given fields change; "" clears a text field (e.g. prompt="").
     shutdown_command: shells only; the graceful shutdown command for Pause, Stop/Restart and server
     shutdown, run in the working folder before remaining processes are terminated. "" disables it.
-    autostart: start terminal agents or shell jobs/services on server startup and project Resume."""
+    autostart: start terminal agents or shell jobs/services on server startup and project Resume.
+    open_url: shells only; optional HTTP(S) URL linked on the node, opened in a new tab after a
+    browser Start/Restart click. Automatic and MCP starts do not open it. "" disables it."""
     n = await _node(node, project)
     body = _clean({
         "name": name, "prompt": prompt, "system": system, "model": model, "command": command, "output": output,
-        "shutdown_command": shutdown_command, "autostart": autostart,
+        "shutdown_command": shutdown_command, "autostart": autostart, "open_url": open_url,
         "output_folder": output_folder, "aspect_ratio": aspect_ratio, "resolution": resolution, "duration": duration,
         "permission_mode": permission_mode, "allowed_tools": allowed_tools, "greet": greet, "show_tab": show_tab, "color": color,
         "board_x": x, "board_y": y,

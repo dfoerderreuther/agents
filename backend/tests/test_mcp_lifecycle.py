@@ -60,17 +60,25 @@ class McpLifecycleTests(unittest.IsolatedAsyncioTestCase):
         for node_type in ("shell_service", "shell_job"):
             with self.subTest(type=node_type):
                 node = await self.tool("create_node", project="Test", name=node_type, type=node_type,
-                                       command="echo start", shutdown_command="./stop.sh", autostart=True)
+                                       command="echo start", shutdown_command="./stop.sh", autostart=True,
+                                       open_url="http://localhost:3000/app")
+                self.assertEqual(node["open_url"], "http://localhost:3000/app")
                 self.assertEqual(node["shutdown_command"], "./stop.sh")
                 self.assertTrue(node["autostart"])
                 project = await self.tool("get_project", project="Test")
                 saved = next(n for n in project["nodes"] if n["id"] == node["id"])
                 self.assertEqual(saved["shutdown_command"], "./stop.sh")
                 self.assertTrue(saved["autostart"])
+                self.assertEqual(saved["open_url"], "http://localhost:3000/app")
                 updated = await self.tool("update_node", node=node["id"], name="Updated " + node_type)
                 self.assertEqual(updated["shutdown_command"], "./stop.sh")
                 self.assertTrue(updated["autostart"])
-                updated = await self.tool("update_node", node=node["id"], shutdown_command="", autostart=False)
+                self.assertEqual(updated["open_url"], "http://localhost:3000/app")
+                updated = await self.tool("update_node", node=node["id"], shutdown_command="", autostart=False,
+                                          open_url="https://example.test/app")
+                self.assertEqual(updated["open_url"], "https://example.test/app")
+                updated = await self.tool("update_node", node=node["id"], open_url="")
+                self.assertEqual(updated["open_url"], "")
                 self.assertEqual(updated["shutdown_command"], "")
                 self.assertFalse(updated["autostart"])
                 self.assertEqual(store.get_agent(node["id"])["command"], "echo start")

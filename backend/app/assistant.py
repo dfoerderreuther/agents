@@ -37,6 +37,8 @@ understand it. You cannot edit files or run commands yourself: nodes do the work
   Configure shutdown_command on the shell node with create_node or update_node. Use stop_node to stop a
   service: it runs that command, then terminates remaining managed processes. Avoid separate shutdown jobs.
   The project's shutdown_timeout is 10 seconds by default; change it with update_project when needed.
+  Shell open_url is an optional HTTP(S) link shown on the node. The browser opens it after the user
+  clicks Start or Restart; automatic and MCP starts do not open tabs. Use this field for a service URL.
 - After adding, connecting or removing nodes and triggers, call auto_layout once at the end so the board
   stays tidy (not after every single change).
 - Ask before deleting anything, and before running nodes that cost money or take long (OpenRouter image and

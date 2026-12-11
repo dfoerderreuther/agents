@@ -137,6 +137,31 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 201, response.text)
             start.assert_not_called()
 
+    async def test_shell_url_persistence_validation_and_clearing(self):
+        old = main.app.dependency_overrides.copy()
+        self.addCleanup(lambda: setattr(main.app, "dependency_overrides", old))
+        main.app.dependency_overrides[require_user] = lambda: {"id": "test", "role": "admin"}
+        client = TestClient(main.app)
+        self.addCleanup(client.close)
+        response = client.post("/api/agents", json={
+            "name": "Website", "mode": "shell", "project_id": self.project["id"],
+            "open_url": " http://localhost:3000/app ",
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        node_id = response.json()["id"]
+        store.init()
+        self.assertEqual(store.get_agent(node_id)["open_url"], "http://localhost:3000/app")
+        for value in ("javascript:alert(1)", "file:///tmp/test", "/relative", "http://", "http://localhost:99999"):
+            self.assertEqual(client.patch(f"/api/agents/{node_id}", json={"open_url": value}).status_code, 422)
+        response = client.patch(f"/api/agents/{node_id}", json={"open_url": "https://example.test/"})
+        self.assertEqual(response.status_code, 200, response.text)
+        store.init()
+        self.assertEqual(store.get_agent(node_id)["open_url"], "https://example.test/")
+        response = client.patch(f"/api/agents/{node_id}", json={"open_url": ""})
+        self.assertEqual(response.status_code, 200, response.text)
+        store.init()
+        self.assertEqual(store.get_agent(node_id)["open_url"], "")
+
     async def test_pause_stops_sessions_and_queued_work_without_clearing_conversations(self):
         node = self.shell(shutdown_command="pwd > stopped")
         shell_session = manager.start(node)

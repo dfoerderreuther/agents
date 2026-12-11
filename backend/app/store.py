@@ -249,7 +249,8 @@ def _load_node(project: dict, d: Path) -> dict:
     if kind == "shell":
         run = cfg.get("run") or "service"
         return node | {"mode": "shell", "run": run if run in ("service", "job") else "service",
-                       "shutdown_command": str(cfg.get("shutdown_command") or "")}
+                       "shutdown_command": str(cfg.get("shutdown_command") or ""),
+                       "open_url": str(cfg.get("open_url") or "")}
     mode = cfg.get("mode") or "terminal"
     if mode == "openrouter":
         output = cfg.get("output") or "text"
@@ -496,7 +497,7 @@ def _unique_slug(p: dict, name: str, exclude_id: str | None = None) -> str:
     return slug
 
 
-_RUNNABLE_KEYS = ("name", "color", "workdir", "command", "autostart", "shutdown_command")
+_RUNNABLE_KEYS = ("name", "color", "workdir", "command", "autostart", "shutdown_command", "open_url")
 _AGENT_KEYS = ("mode", "model", "permission_mode", "allowed_tools", "keep_conversation", "notify_input", "greet", "show_tab")
 _OPENROUTER_KEYS = ("output", "output_folder", "api_key", "aspect_ratio", "resolution", "duration")
 _TRIGGER_KEYS = ("name", "color", "when", "pattern", "cron", "enabled")
@@ -524,12 +525,13 @@ def _config_of(p: dict, n: dict) -> dict:
     if n["kind"] == "shell":
         cfg["run"] = n.get("run") or "service"
     elif n.get("mode") == "openrouter":
-        for k in ("command", "autostart", "shutdown_command"):
+        for k in ("command", "autostart", "shutdown_command", "open_url"):
             cfg.pop(k, None)
         for k in ("mode", "model", "notify_input", *_OPENROUTER_KEYS):
             cfg[k] = n.get(k)
     else:
         cfg.pop("shutdown_command", None)
+        cfg.pop("open_url", None)
         for k in _AGENT_KEYS:
             cfg[k] = n.get(k)
         if cfg.get("mode") not in ("headless", "github", "github_terminal"):

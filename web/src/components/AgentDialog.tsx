@@ -50,7 +50,7 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
     home_dir: agent?.home_dir ?? "",
     command: agent?.command ?? (isShell || isOpenRouter ? "" : isGitHub ? "copilot" : "claude"),
     autostart: agent?.autostart ?? false,
-    ...(isShell ? { shutdown_command: agent?.shutdown_command ?? "" } : {}),
+    ...(isShell ? { shutdown_command: agent?.shutdown_command ?? "", open_url: agent?.open_url ?? "" } : {}),
     prompt: agent?.prompt ?? "",
     run: agent?.run ?? (isShell ? "service" : null),
     project_id: agent ? agent.project_id : defaultProjectId,
@@ -281,6 +281,17 @@ export default function AgentDialog({ agent, kind = "agent", projects, defaultPr
           <Input prefix={<span style={{ color: form.color, fontFamily: MONO }}>$</span>} style={{ fontFamily: MONO, fontSize: 13 }}
             placeholder={shell ? (form.run === "job" ? "npm test" : "npm run dev") : isGitHub ? "copilot" : "claude"}
             value={form.command} onChange={(e) => set("command", e.target.value)} />
+        </Form.Item>}
+        {shell && <Form.Item
+          label="Open URL after start (optional)"
+          extra="Adds a link to the node. Opens in a new tab after you click Start or Restart; automatic starts do not open it. The URL opens when the start request succeeds, without waiting for the web server to be ready."
+        >
+          <Input
+            style={{ fontFamily: MONO, fontSize: 13 }}
+            placeholder="http://localhost:3000"
+            value={form.open_url ?? ""}
+            onChange={(e) => set("open_url", e.target.value)}
+          />
         </Form.Item>}
         {shell && <Form.Item
           label="Shutdown command (optional)"

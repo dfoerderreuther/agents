@@ -33,6 +33,7 @@ import {
   DeleteOutlined,
   EyeFilled,
   InboxOutlined,
+  LinkOutlined,
   MinusSquareOutlined,
   PlusSquareOutlined,
   SettingOutlined,
@@ -42,6 +43,7 @@ import {
 import { api, type Agent, type BoardGroup, type Project, type Trigger } from "../lib/api";
 import { SWATCHES, clockTime, relTime, relativeTo, shortPath } from "../lib/format";
 import { readBoardViewport, saveBoardViewport } from "../lib/boardViewport";
+import { shellUrl } from "../lib/shellUrl";
 import { C } from "../theme";
 import StatusBadge from "./StatusBadge";
 import { TO_INBOX_COLOR } from "./ToInboxDialog";
@@ -102,6 +104,7 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
   const status = agent.runtime.status;
   const running = status === "idle" || status === "busy";
   const rel = project ? relativeTo(agent.home_dir, project.folder) : null;
+  const url = shellUrl(agent);
   const ctx = running ? agent.telemetry?.context_pct : null;
   const tag = agent.kind === "shell" ? (agent.run === "job" ? "job" : ">_") : agent.mode === "github_terminal" ? "copilot" : agent.mode === "github" ? "copilot -p" : agent.mode === "headless" ? "-p" : agent.mode === "openrouter" ? agent.output ?? "text" : null;
   return (
@@ -122,6 +125,14 @@ function AgentNodeView({ data, selected }: NodeProps<AgentNode>) {
           <span style={{ fontWeight: 600, fontSize: 14, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {agent.name}
           </span>
+          {url && (
+            <Tooltip title={url}>
+              <a href={url} target="_blank" rel="noopener noreferrer" className="nodrag nopan"
+                aria-label={`Open ${agent.name} URL`} onClick={(event) => event.stopPropagation()}>
+                <LinkOutlined />
+              </a>
+            </Tooltip>
+          )}
           {agent.health && (
             <Tooltip title={<>Health check: {agent.health.message}</>}>
               <WarningFilled className="health-icon" />

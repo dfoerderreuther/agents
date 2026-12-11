@@ -57,6 +57,7 @@ export interface Agent {
   home_dir: string;
   command: string;
   shutdown_command?: string;
+  open_url?: string;
   autostart: boolean;
   collapsed: boolean;
   /** prompt.md: the default prompt (Run button, triggers without their own prompt). */
@@ -328,7 +329,7 @@ export interface Usage {
 
 export type AgentInput = Pick<
   Agent,
-  "name" | "color" | "home_dir" | "command" | "shutdown_command" | "autostart" | "prompt" | "run" | "project_id"
+  "name" | "color" | "home_dir" | "command" | "shutdown_command" | "open_url" | "autostart" | "prompt" | "run" | "project_id"
   | "mode" | "permission_mode" | "allowed_tools" | "keep_conversation" | "model" | "notify_input"
   | "output" | "system" | "greet" | "show_tab" | "output_folder" | "api_key" | "aspect_ratio" | "resolution" | "duration"
 > & { create_home?: boolean; board_x?: number; board_y?: number };

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, App, Button, Card, Flex, Popconfirm, Progress, Tag, Tooltip, Typography } from "antd";
 import {
   CaretRightFilled,
+  LinkOutlined,
   WarningOutlined,
   ClockCircleOutlined,
   PauseCircleOutlined,
@@ -13,6 +14,7 @@ import {
 } from "@ant-design/icons";
 import { api, isGitHubAgent, runsPerPrompt, type Agent, type Project } from "../lib/api";
 import { clockTime, relTime, relativeTo, shortPath, uptime } from "../lib/format";
+import { shellUrl, startWithShellUrl } from "../lib/shellUrl";
 import { C } from "../theme";
 import StatusBadge from "./StatusBadge";
 import Terminal from "./Terminal";
@@ -50,11 +52,19 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
   const t = agent.telemetry && running && !headless ? agent.telemetry : null;
   const rel = project ? relativeTo(agent.home_dir, project.folder) : null;
   const stop = (e?: React.MouseEvent) => e?.stopPropagation();
+  const url = shellUrl(agent);
 
   async function act(name: string, fn: () => Promise<unknown>, ok?: string) {
     setPending(name);
     try {
-      await fn();
+      if (name === "start" || name === "restart") {
+        const blockedUrl = await startWithShellUrl(agent, fn);
+        if (blockedUrl) {
+          message.warning(<>Browser blocked the new tab. <a href={blockedUrl} target="_blank" rel="noopener noreferrer">Open {agent.name}</a></>);
+        }
+      } else {
+        await fn();
+      }
       if (ok) message.success(ok);
       onChange();
     } catch (e) {
@@ -113,6 +123,12 @@ export default function AgentCard({ agent: rawAgent, project, showProject, fsRoo
 
   const extra = (
     <Flex align="center" gap={2} onClick={stop}>
+      {url && (
+        <Tooltip title={url}>
+          <Button type="text" icon={<LinkOutlined />} href={url} target="_blank" rel="noopener noreferrer"
+            aria-label={`Open ${agent.name} URL`} />
+        </Tooltip>
+      )}
       {agent.next_run && (
         <Tooltip
           title={

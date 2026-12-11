@@ -176,6 +176,10 @@ dependency/build folders and symlinks; Files can open a validated repository bey
     Once the command finishes or times out, remaining managed processes are terminated, with
     forced cleanup when needed. Detached processes that have already left the managed process
     tree require an explicit shutdown command.
+  - **Open URL after start** adds an HTTP(S) link to the shell node. Clicking Start or Restart opens
+    the URL in a new browser tab after the start request succeeds. Automatic and MCP starts do not
+    open tabs. This does not wait for the web server to be ready; a blocked popup leaves a clickable
+    link in the console.
 - **Prompt.** An agent's `prompt.md` is what the ✈ button sends, and what triggers send when they
   have no prompt of their own.
 - **Files.** The project's *Files* tab is a file browser for the project folder:
@@ -365,7 +369,7 @@ a regular user (no settings, no users). To use it from your own Claude Code on t
 claude mcp add agents -e PYTHONPATH=$PWD/backend -- $PWD/backend/.venv/bin/python -m app.mcp_server
 ```
 
-Shell node tools expose `shutdown_command` and `autostart` for reading and configuration.
+Shell node tools expose `shutdown_command`, `autostart` and `open_url` for reading and configuration.
 `stop_node` runs the configured shutdown command before terminating remaining managed processes.
 `get_project` shows `shutdown_timeout`; `update_project` changes it in seconds.
 

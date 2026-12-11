@@ -12,7 +12,7 @@ from typing import Literal
 import hmac
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from . import apikeys, assistant, db, files, git, health, history, inbox, kickstart, notify, providers, store, telemetry, triggers
 from .auth import require_user, ws_user
@@ -160,6 +160,13 @@ class NodeBase(BaseModel):
             raise ValueError("command must be a single line")
         return v.strip() if v is not None else v
 
+    @field_validator("open_url", check_fields=False)
+    @classmethod
+    def _open_url(cls, v):
+        if v is None:
+            return None
+        return str(HttpUrl(v.strip())) if v.strip() else ""
+
     @field_validator("name", check_fields=False)
     @classmethod
     def _name(cls, v):
@@ -176,6 +183,7 @@ class AgentCreate(NodeBase):
     create_home: bool = False
     command: str = "claude"
     shutdown_command: str = Field(default="", max_length=10000)
+    open_url: str = Field(default="", max_length=2048)
     autostart: bool = False
     mode: Literal["terminal", "headless", "shell", "openrouter", "github", "github_terminal"] = "terminal"
     output: Literal["text", "image", "video"] = "text"  # openrouter nodes
@@ -205,6 +213,7 @@ class AgentUpdate(NodeBase):
     create_home: bool = False
     command: str | None = None
     shutdown_command: str | None = Field(default=None, max_length=10000)
+    open_url: str | None = Field(default=None, max_length=2048)
     autostart: bool | None = None
     collapsed: bool | None = None
     board_x: float | None = None
