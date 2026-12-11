@@ -119,6 +119,13 @@ async def read_file(project_id: str, path: str):
     return out
 
 
+@router.post("/readme")
+async def open_readme(project_id: str):
+    _resolve(project_id, "README.md", must_exist=False)
+    store.ensure_project_readme(store.get_project(project_id))
+    return await read_file(project_id, "README.md")
+
+
 @router.get("/raw")
 async def raw_file(project_id: str, path: str, download: bool = False):
     _, p = _resolve(project_id, path)

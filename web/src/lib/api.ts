@@ -416,6 +416,7 @@ export const api = {
   listFiles: (project: string, path = "") =>
     request<{ path: string; entries: FileEntry[]; truncated: boolean }>("GET", `/api/projects/${project}/files?path=${encodeURIComponent(path)}`),
   readFile: (project: string, path: string) => request<FileContent>("GET", `/api/projects/${project}/file?path=${encodeURIComponent(path)}`),
+  openReadme: (project: string) => request<FileContent>("POST", `/api/projects/${project}/readme`),
   writeFile: (project: string, path: string, text: string, mtime?: number | null) =>
     request<FileEntry>("PUT", `/api/projects/${project}/file`, { path, text, mtime: mtime ?? null }),
   createFile: (project: string, path: string, dir: boolean) => request<FileEntry>("POST", `/api/projects/${project}/files`, { path, dir }),

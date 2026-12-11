@@ -15,6 +15,7 @@ import { relTime } from "../lib/format";
 interface Props {
   project: string;
   path: string;
+  ensureReadme?: boolean;
   /** Reports unsaved changes, so the browser can ask before switching files. */
   onDirty: (dirty: boolean) => void;
 }
@@ -26,7 +27,7 @@ function formatSize(n: number) {
 }
 
 /** Right side of the file browser: markdown editor, code editor with highlighting, image or download. */
-export default function FileViewer({ project, path, onDirty }: Props) {
+export default function FileViewer({ project, path, ensureReadme = false, onDirty }: Props) {
   const { message, modal } = App.useApp();
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +40,7 @@ export default function FileViewer({ project, path, onDirty }: Props) {
   async function load() {
     setError(null);
     try {
-      const f = await api.readFile(project, path);
+      const f = await (ensureReadme ? api.openReadme(project) : api.readFile(project, path));
       setFile(f);
       setText(f.text ?? "");
     } catch (e) {
@@ -59,7 +60,7 @@ export default function FileViewer({ project, path, onDirty }: Props) {
     return () => {
       alive = false;
     };
-  }, [project, path]);
+  }, [project, path, ensureReadme]);
 
   useEffect(() => {
     onDirty(dirty);

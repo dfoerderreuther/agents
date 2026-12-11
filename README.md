@@ -13,7 +13,7 @@ projects and wired together with triggers.
   the *inbox*.
 - **Inbox**: agents or scripts write documents into the project's inbox folder; you review them
   and move them on with configurable actions (*Approve*, *Reject*, …).
-- **Tabs per project**: *Inbox*, *Configuration* (board or list), *Files* (tree + editor) and
+- **Tabs per project**: *Readme*, *Inbox*, *Configuration* (board or list), *Files* (tree + editor) and
   *History* (one line per run of every node), *Settings* (name, color, description, inbox).
 - **Users**: a default admin account, user management, no public sign-up.
 - **Notifications** via ntfy when an agent needs input, an inbox item arrives, or the Claude login is gone.
@@ -82,6 +82,7 @@ Configuration lives in `.env` (see `.env.example`). `BETTER_AUTH_SECRET` is gene
 
 ```
 my-project/
+  README.md               project title and documentation
   .agentsproject/
     project.yaml          name, color, description, paused, inbox folder + actions
     board.yaml            board positions and groups (safe to delete)
@@ -121,7 +122,9 @@ my-project/
   services/api/.git/      another software repository
 ```
 
-New projects receive a root `.gitignore`; existing content is preserved. Conversation state
+New projects receive a `README.md` headed with the project title and a root `.gitignore`;
+existing content is preserved. The leftmost **Readme** tab opens the Markdown editor and
+creates `README.md` if it is missing. Conversation state
 and node runtime folders are excluded. **Initialize agents repository** in the Git tab creates
 Git only after confirmation; it does not configure a remote.
 

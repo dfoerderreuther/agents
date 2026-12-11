@@ -409,6 +409,14 @@ def _save_board(p: dict) -> None:
     _write_yaml(_apdir(p["folder"]) / "board.yaml", data, "Board layout (positions, groups). Safe to delete.")
 
 
+def ensure_project_readme(project: dict) -> None:
+    try:
+        with (Path(project["folder"]) / "README.md").open("x", encoding="utf-8") as f:
+            f.write(f"# {project['name']}\n")
+    except FileExistsError:
+        pass
+
+
 def create_project(folder: str, data: dict) -> dict:
     """Register a folder as project. A folder that already has .agentsproject (e.g. a
     cloned repository) is adopted with its nodes; `data` only fills what is missing."""
@@ -428,6 +436,7 @@ def create_project(folder: str, data: dict) -> dict:
         _write_yaml(_apdir(folder) / "project.yaml", cfg, "Agents project: https://github.com/dfoerderreuther/agents")
     row = next(r for r in db.list_project_registry() if r["id"] == pid)
     _projects[pid] = _load(pid, folder, row["position"])
+    ensure_project_readme(_projects[pid])
     _notify(pid)
     return get_project(pid)
 

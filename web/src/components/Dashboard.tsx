@@ -11,6 +11,7 @@ import {
   ExpandOutlined,
   FolderAddOutlined,
   FolderOpenOutlined,
+  ReadOutlined,
   InboxOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -32,6 +33,7 @@ import { api, type Agent, type AssistantProvider, type BoardGroup, type Project,
 import { signOut, type SessionUser } from "../lib/auth";
 import SettingsPage, { type SettingsSection } from "./SettingsPage";
 import FileBrowser from "./FileBrowser";
+import FileViewer from "./FileViewer";
 import ProjectOverview from "./ProjectOverview";
 import ToInboxDialog from "./ToInboxDialog";
 import { shortPath } from "../lib/format";
@@ -56,7 +58,7 @@ interface Props {
 /** "all" | project id. Mirrored in the URL hash: #p/<id>[/inbox|/files]. */
 type View = string;
 /** agent-<id>: a Claude agent shown as its own tab (show_tab). */
-type Tab = "inbox" | "config" | "files" | "history" | "settings" | `agent-${string}`;
+type Tab = "readme" | "inbox" | "config" | "files" | "history" | "settings" | `agent-${string}`;
 
 /** #settings/<section>: the settings page (null when not shown). */
 function readSettings(): SettingsSection | null {
@@ -68,7 +70,7 @@ function readHash(): { view: View; tab: Tab } {
   const h = decodeURIComponent(window.location.hash.slice(1));
   if (!h.startsWith("p/")) return { view: "all", tab: "config" };
   const [id, tab] = h.slice(2).split("/");
-  const known = tab === "inbox" || tab === "files" || tab === "history" || tab === "settings" || /^agent-[A-Za-z0-9_-]+$/.test(tab ?? "");
+  const known = tab === "readme" || tab === "inbox" || tab === "files" || tab === "history" || tab === "settings" || /^agent-[A-Za-z0-9_-]+$/.test(tab ?? "");
   return { view: id, tab: known ? (tab as Tab) : "config" };
 }
 
@@ -561,6 +563,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                     activeKey={shownTab}
                     onChange={(k) => setView(current.id, k as Tab)}
                     items={[
+                      ...(collab ? [] : [{ key: "readme", label: <span><ReadOutlined /> Readme</span> }]),
                       { key: "inbox", label: <span><InboxOutlined /> Inbox {current.inbox_count ? <Badge count={current.inbox_count} size="small" color="#c8f560" style={{ color: "#0b0d11", boxShadow: "none", marginLeft: 4 }} /> : null}</span> },
                       ...tabAgents.map((a) => ({
                         key: `agent-${a.id}`,
@@ -647,6 +650,8 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                       refresh();
                     }}
                   />
+                ) : current && shownTab === "readme" ? (
+                  <FileViewer key={current.id} project={current.id} path="README.md" ensureReadme onDirty={() => {}} />
                 ) : current && tab === "files" ? (
                   <FileBrowser key={current.id} project={current} />
                 ) : current && tab === "history" ? (
