@@ -217,6 +217,8 @@ class Session:
     def status(self) -> str:
         if not self.alive:
             return "exited"
+        if self.job:
+            return "busy"  # a shell job works until its command ends, quiet or not
         if self.provider == "github":
             return "busy" if self.turn_active or not self.ready else "idle"
         return "busy" if time.time() - self.last_active_at < BUSY_WINDOW else "idle"

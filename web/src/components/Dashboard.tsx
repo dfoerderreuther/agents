@@ -85,9 +85,20 @@ function stats(list: Agent[]) {
   );
 }
 
-function SideLabel({ icon, name, count, busy, paused, inbox }: { icon: React.ReactNode; name: string; count: number; busy: number; paused?: boolean; inbox?: number }) {
+/** Nodes at work: three bouncing bars; with a label ("2 working") where there is room. */
+function Working({ count, label }: { count: number; label?: boolean }) {
   return (
-    <span className="side-label" style={paused ? { opacity: 0.6 } : undefined}>
+    <span className="side-working" aria-label={`${count} working`}>
+      <i /><i /><i />
+      {label ? <b>{count} working</b> : count > 1 && <b>{count}</b>}
+    </span>
+  );
+}
+
+/** Sidebar entry: name, then what needs attention: nodes at work (animated) and inbox items. */
+function SideLabel({ icon, name, busy, paused, inbox }: { icon: React.ReactNode; name: string; busy: number; paused?: boolean; inbox?: number }) {
+  return (
+    <span className="side-label" style={paused && !busy ? { opacity: 0.6 } : undefined}>
       {icon}
       <span className="name">{name}</span>
       {paused && (
@@ -96,8 +107,8 @@ function SideLabel({ icon, name, count, busy, paused, inbox }: { icon: React.Rea
         </Tooltip>
       )}
       {busy > 0 && (
-        <Tooltip title={`${busy} working`}>
-          <span className="status-dot pulse" style={{ background: C.busy, color: C.busy }} />
+        <Tooltip title={`${busy} node${busy === 1 ? "" : "s"} working`}>
+          <span><Working count={busy} /></span>
         </Tooltip>
       )}
       {inbox ? (
@@ -105,7 +116,6 @@ function SideLabel({ icon, name, count, busy, paused, inbox }: { icon: React.Rea
           <Badge count={inbox} size="small" color="#c8f560" style={{ color: "#0b0d11", boxShadow: "none" }} />
         </Tooltip>
       ) : null}
-      <span className="side-count">{count}</span>
     </span>
   );
 }
@@ -233,7 +243,6 @@ export default function Dashboard({ user, onUserChanged }: Props) {
     return agents.filter((a) => a.project_id === effectiveView);
   }, [agents, effectiveView]);
   const visibleTriggers = triggers.filter((t) => effectiveView === "all" || t.project_id === effectiveView);
-  const scheduledCount = visibleTriggers.filter((t) => t.when === "schedule" && t.enabled).length;
   const targetProject = current ?? projects[0];
   const global = stats(agents ?? []);
   const local = stats(visible ?? []);
@@ -359,7 +368,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
   );
 
   const menuItems: MenuProps["items"] = [
-    ...(collab ? [] : [{ key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All projects" count={global.total} busy={global.busy} /> }]),
+    ...(collab ? [] : [{ key: "all", label: <SideLabel icon={<AppstoreOutlined />} name="All projects" busy={global.busy} inbox={projects.reduce((n, p) => n + (p.inbox_count || 0), 0)} /> }]),
     {
       type: "group",
       key: "projects",
@@ -382,7 +391,6 @@ export default function Dashboard({ user, onUserChanged }: Props) {
               <SideLabel
                 icon={p.error ? <WarningOutlined style={{ color: C.busy }} /> : <span className="swatch" style={{ background: p.color }} />}
                 name={p.name}
-                count={s.total}
                 busy={s.busy}
                 paused={p.paused}
                 inbox={p.inbox_count}
@@ -413,12 +421,9 @@ export default function Dashboard({ user, onUserChanged }: Props) {
           <div className="logo-mark"><CodeOutlined /></div>
           <span className="mono" style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.02em" }}>agents</span>
         </Flex>
-        {global.total > 0 && !collab && (
+        {global.busy > 0 && !collab && (
           <div className="stat-row" style={{ borderLeft: "1px solid #1b2029", paddingLeft: 18 }}>
-            <span><b>{projects.length}</b> projects</span>
-            <span><b>{global.total}</b> nodes</span>
-            <span><b style={{ color: C.idle }}>{global.running}</b> running</span>
-            <span><b style={{ color: C.busy }}>{global.busy}</b> working</span>
+            <Working count={global.busy} label />
           </div>
         )}
         {offline && <Tag color="error" variant="filled">backend unreachable</Tag>}
@@ -517,12 +522,7 @@ export default function Dashboard({ user, onUserChanged }: Props) {
                     </Flex>
                     {!collab && <div className="stat-row" style={{ marginTop: 6 }}>
                       {current && <span title={current.folder}>{shortPath(current.folder, fsRoot)}</span>}
-                      {!current && <span><b>{projects.length}</b> projects</span>}
-                      <span><b>{local.total}</b> nodes</span>
-                      <span><b>{visibleTriggers.length}</b> triggers</span>
-                      <span><b style={{ color: C.idle }}>{local.running}</b> running</span>
-                      <span><b style={{ color: C.busy }}>{local.busy}</b> working</span>
-                      <span><b>{scheduledCount}</b> scheduled</span>
+                      {local.busy > 0 && <Working count={local.busy} label />}
                     </div>}
                     {current?.description && (
                       <Typography.Paragraph type="secondary" style={{ marginTop: 10, marginBottom: 0, maxWidth: 820, whiteSpace: "pre-line" }}>
