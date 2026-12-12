@@ -188,9 +188,11 @@ dependency/build folders and symlinks; Files can open a validated repository bey
 - **Files.** The project's *Files* tab is a file browser for the project folder:
   a tree ([react-arborist](https://github.com/brimdata/react-arborist); folders load when opened,
   double-click renames, drag to move, toolbar for new file/folder, delete, hidden files) and a
-  viewer: markdown in [@uiw/react-md-editor](https://github.com/uiwjs/react-md-editor) (preview,
-  split, edit; sanitized), other text in [CodeMirror 6](https://codemirror.net/) with syntax
-  highlighting, images inline, binary or large files (over 2 MB) as download. Save with ⌘S; if
+  viewer: markdown in a [CodeMirror 6](https://codemirror.net/) editor like Obsidian's: rendered
+  headings, emphasis, links, lists, checkboxes, quotes, code and images, while the lines with the
+  cursor show their markdown; ⌘-click opens a link. Tables stay as markdown text.
+  Other text is in CodeMirror with syntax highlighting, images inline, binary or large files (over
+  2 MB) as download. A copy button next to download copies the text, unsaved edits included. Save with ⌘S; if
   the file changed on disk meanwhile (an agent wrote it), you choose to overwrite or reload.
   All paths are confined to the project folder (`..` and symlinks pointing outside are refused;
   deleting a symlink removes only the link). HTML/SVG are never rendered from the app's origin.

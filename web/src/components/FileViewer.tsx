@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { App, Button, Flex, Segmented, Spin, Tooltip, Typography } from "antd";
-import { DownloadOutlined, SaveOutlined, UndoOutlined } from "@ant-design/icons";
+import { App, Button, Flex, Spin, Tooltip, Typography } from "antd";
+import { CopyOutlined, DownloadOutlined, SaveOutlined, UndoOutlined } from "@ant-design/icons";
+import { copyText } from "../lib/clipboard";
 import CodeMirror from "@uiw/react-codemirror";
 import { EditorView } from "@codemirror/view";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { LanguageDescription, type LanguageSupport } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import MDEditor from "@uiw/react-md-editor";
-import rehypeSanitize from "rehype-sanitize";
-import remarkBreaks from "remark-breaks";
 import { api, type FileContent } from "../lib/api";
+import { markdownEditor } from "../lib/livePreview";
 import { relTime } from "../lib/format";
 
 interface Props {
@@ -34,7 +33,6 @@ export default function FileViewer({ project, path, ensureReadme = false, onDirt
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const [lang, setLang] = useState<LanguageSupport | null>(null);
-  const [mdMode, setMdMode] = useState<"preview" | "live" | "edit">("preview");
   const dirty = file?.text != null && text !== file.text;
 
   async function load() {
@@ -51,7 +49,6 @@ export default function FileViewer({ project, path, ensureReadme = false, onDirt
   useEffect(() => {
     setFile(null);
     setLang(null);
-    setMdMode("preview");
     load();
     // Syntax highlighting by file name, loaded on demand (bundled, no CDN).
     const desc = LanguageDescription.matchFilename(languages, path.split("/").pop() ?? "");
@@ -105,6 +102,22 @@ export default function FileViewer({ project, path, ensureReadme = false, onDirt
   });
 
   const extensions = useMemo(() => [EditorView.lineWrapping, ...(lang ? [lang] : [])], [lang]);
+  // links and images relative to the file's folder load through the file API
+  const mdExtensions = useMemo(() => {
+    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    const resolve = (target: string) => {
+      if (/^https?:\/\//i.test(target)) return target;
+      if (/^[a-z]+:/i.test(target) || target.startsWith("#")) return null;
+      const parts = (target.startsWith("/") ? target.slice(1) : dir ? `${dir}/${target}` : target).split("/");
+      const out: string[] = [];
+      for (const part of parts) {
+        if (part === "..") out.pop();
+        else if (part && part !== ".") out.push(decodeURIComponent(part));
+      }
+      return api.rawUrl(project, out.join("/"));
+    };
+    return markdownEditor({ live: true, resolve });
+  }, [project, path]);
 
   if (error) return <div className="fb-empty"><Typography.Text type="danger">{error}</Typography.Text></div>;
   if (!file) return <div className="fb-empty"><Spin /></div>;
@@ -120,10 +133,6 @@ export default function FileViewer({ project, path, ensureReadme = false, onDirt
         {formatSize(file.size)} · {relTime(file.mtime)}
       </Typography.Text>
       <div style={{ flex: 1 }} />
-      {isMd && file.text != null && (
-        <Segmented size="small" value={mdMode} onChange={(v) => setMdMode(v as typeof mdMode)}
-          options={[{ value: "preview", label: "Preview" }, { value: "live", label: "Split" }, { value: "edit", label: "Edit" }]} />
-      )}
       {file.text != null && (
         <>
           <Tooltip title="Discard changes">
@@ -133,6 +142,12 @@ export default function FileViewer({ project, path, ensureReadme = false, onDirt
             <Button size="small" type={dirty ? "primary" : "default"} icon={<SaveOutlined />} loading={saving} disabled={!dirty} onClick={() => save()}>Save</Button>
           </Tooltip>
         </>
+      )}
+      {file.text != null && (
+        <Tooltip title="Copy content">
+          <Button size="small" type="text" icon={<CopyOutlined />} aria-label="Copy content"
+            onClick={() => copyText(text).then(() => message.success("Copied the content"), (e) => message.error((e as Error).message))} />
+        </Tooltip>
       )}
       <Tooltip title="Download">
         <Button size="small" type="text" icon={<DownloadOutlined />} href={api.rawUrl(project, path, true)} />
@@ -154,20 +169,15 @@ export default function FileViewer({ project, path, ensureReadme = false, onDirt
     );
   } else if (isMd) {
     body = (
-      <div data-color-mode="dark" className="fb-md">
-        <MDEditor
+        <CodeMirror
+          className="fb-md-live"
           value={text}
-          onChange={(v) => setText(v ?? "")}
-          preview={mdMode}
+          onChange={setText}
+          theme="none"
+          extensions={mdExtensions}
           height="100%"
-          visibleDragbar={false}
-          hideToolbar={mdMode === "preview"}
-          // remark-breaks: a single newline is a line break (like GitHub comments), so
-          // line-per-item files such as lists of names don't collapse into one paragraph.
-          previewOptions={{ remarkPlugins: [remarkBreaks], rehypePlugins: [[rehypeSanitize]] }}
-          components={{ preview: (source) => <MdPreview source={source} /> }}
+          basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, highlightSelectionMatches: false }}
         />
-      </div>
     );
   } else {
     body = (
@@ -187,36 +197,6 @@ export default function FileViewer({ project, path, ensureReadme = false, onDirt
     <div className="fb-viewer">
       {header}
       <div className="fb-viewer-body">{body}</div>
-    </div>
-  );
-}
-
-/** Front matter (--- key: value ---) shown as a small table above the rendered markdown. */
-function splitFrontMatter(source: string): { meta: [string, string][]; body: string } {
-  const m = source.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  if (!m) return { meta: [], body: source };
-  const meta: [string, string][] = [];
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
-    if (kv) meta.push([kv[1], kv[2].replace(/^['"]|['"]$/g, "")]);
-  }
-  return { meta, body: source.slice(m[0].length) };
-}
-
-function MdPreview({ source }: { source: string }) {
-  const { meta, body } = splitFrontMatter(source);
-  return (
-    <div className="wmde-markdown-var">
-      {meta.length > 0 && (
-        <table className="md-front-matter">
-          <tbody>
-            {meta.map(([k, v]) => (
-              <tr key={k}><th>{k}</th><td>{v}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <MDEditor.Markdown source={body} remarkPlugins={[remarkBreaks]} rehypePlugins={[[rehypeSanitize]]} style={{ background: "transparent" }} />
     </div>
   );
 }

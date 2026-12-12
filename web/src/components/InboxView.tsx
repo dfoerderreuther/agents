@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { App, Button, Empty, Flex, Tag, Tooltip, Typography } from "antd";
-import { CheckOutlined, FileMarkdownOutlined, FileOutlined, InboxOutlined } from "@ant-design/icons";
+import { CheckOutlined, CopyOutlined, FileMarkdownOutlined, FileOutlined, InboxOutlined } from "@ant-design/icons";
+import { copyText } from "../lib/clipboard";
 import { api, type InboxItem, type InboxType, type Project } from "../lib/api";
 import { clockTime, relTime } from "../lib/format";
 import ErrorBoundary from "./ErrorBoundary";
@@ -140,10 +141,17 @@ export default function InboxView({ project, onChanged, onConfigure, onOpenNode 
       </div>
       <div className="inbox-main">
         <Flex align="center" gap={8} wrap className="inbox-actions">
-          <Typography.Text strong ellipsis style={{ flex: 1, minWidth: 120 }}>
+          <Typography.Text strong ellipsis style={{ minWidth: 0, maxWidth: "60%" }}>
             {current?.name ?? ""}
             {current?.type && <span className="inbox-item-type" style={{ marginLeft: 8 }}>{current.type}</span>}
           </Typography.Text>
+          {current && (
+            <Tooltip title="Copy file name">
+              <Button size="small" type="text" icon={<CopyOutlined />} aria-label="Copy file name"
+                onClick={() => copyText(current.name).then(() => message.success(`Copied ${current.name}`), (e) => message.error((e as Error).message))} />
+            </Tooltip>
+          )}
+          <div style={{ flex: 1 }} />
           {current && actions.length === 0 && (() => {
             const nodeId = typeOf(current.type)?.node_id;
             if (nodeId && onOpenNode) return <Button size="small" onClick={() => onOpenNode(nodeId)}>Add actions to its To inbox node…</Button>;
